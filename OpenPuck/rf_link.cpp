@@ -4290,6 +4290,7 @@ static void rfConnStep()
 		uint8_t s1 = (g_e3mode == 1) ? pollS1(pidv) :
 			     (g_e3mode == 2) ? (uint8_t)((pidv & 3) << 1) :
 					       0x07;
+		bool recovery = false;
 		uint8_t rx;
 		if (g_pollGet) {
 			// legacy: E3 + TLV [len=02][subtype=01 GET][id=0x45][param]
@@ -4307,7 +4308,7 @@ static void rfConnStep()
 			if (!rx && room && millis() - g_connReplyMs[k] < 300u)
 				rx = enginePoll(k, ch, s1, true);
 			// Count actual E3 input, never a reply to the relay.
-			pollEngineFinish(g_stF1[k] != before);
+			recovery = pollEngineFinish(k, g_stF1[k] != before);
 			// A relay can occupy 400 us plus TX and decode. Leave
 			// queued work intact if the next launch is too close.
 			if (engine == POLL_TIMED && !g_slotPoweredOff[k] &&
@@ -4332,7 +4333,10 @@ static void rfConnStep()
 		const uint32_t done = millis();
 		const bool fresh = g_rfHopInputReportSeq[k] != seq;
 		const bool replied = g_stF1[k] != f1 || fresh;
-		const bool lossGap = linkStatsPoll(k, replied, fresh, done, ch);
+		if (engine == POLL_CONTROL)
+			pollEngineControl(k, fresh);
+		const bool lossGap = linkStatsPoll(k, replied, fresh, done, ch,
+						   engine, recovery);
 		hitchNotePoll(k, replied, lossGap, done);
 		g_stPoll[k]++; // one true poll cycle for this slot
 		g_connPoll++;

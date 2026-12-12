@@ -6,7 +6,8 @@
 PollMode pollEngineSelect(bool eligible);
 bool pollEngineDue(uint32_t elapsedUs);
 bool pollEngineRoom(uint32_t budgetUs);
-void pollEngineFinish(bool replied);
+bool pollEngineFinish(uint8_t slot, bool replied);
+void pollEngineControl(uint8_t slot, bool fresh);
 uint8_t pollEngineStatus();
 void pollEngineReset();
 

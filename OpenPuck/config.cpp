@@ -165,7 +165,7 @@ void queueSwitchSummary(uint8_t slot, uint8_t channel)
 	linkStatsSnapshot(pendingSession, slot, channel,
 			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
 	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
-	pendingSession[0] = 2;
+	pendingSession[0] = 3;
 	pendingSession[3] |= pollEngineStatus() << 1;
 	shutdownMs = millis();
 	sessionPending = true;
@@ -251,7 +251,9 @@ void loadCfg()
 	if (summary.open(sessionFile, FILE_O_READ)) {
 		const int n = summary.read(g_lastSession, LS_RECORD_LEN);
 		if (!((n == LS_SNAPSHOT_LEN && g_lastSession[0] == 1) ||
-		      (n == LS_RECORD_LEN && g_lastSession[0] == 2)))
+		      (n == LS_SNAPSHOT_LEN + LS_TRACE_V1_LEN &&
+		       g_lastSession[0] == 2) ||
+		      (n == LS_RECORD_LEN && g_lastSession[0] == 3)))
 			g_lastSession[0] = 0;
 		summary.close();
 	}

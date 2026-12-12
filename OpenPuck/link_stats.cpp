@@ -12,6 +12,7 @@ struct Gap {
 
 struct LsSlot {
 	Gap trace[8];
+	uint32_t cycles[3], recoveries;
 	uint32_t lastUsb;
 	uint16_t usbWorst, usbFreezes;
 	uint8_t head, count, lastChannel, lastRssi;
@@ -92,11 +93,18 @@ void linkStatsUsbQueued(uint8_t slot, uint32_t now)
 }
 
 bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
-		   uint8_t channel)
+		   uint8_t channel, PollMode mode, bool recovery)
 {
 	if (slot >= NSLOT)
 		return false;
 	LsSlot &s = s_slot[slot];
+	// Include outages after the first input, but exclude time on
+	// the dock waiting for the controller to power up.
+	if (s.haveFresh || fresh) {
+		s.cycles[mode]++;
+		if (recovery)
+			s.recoveries++;
+	}
 	if (replied || (s.haveReply && now - s.lastReplyMs < LS_GAP_MAX_MS))
 		s.secPolls++;
 	if (replied) {
@@ -280,7 +288,7 @@ void linkStatsTrace(uint8_t *out, uint8_t slot)
 {
 	const LsSlot &s = s_slot[slot];
 	memset(out, 0, LS_TRACE_LEN);
-	out[0] = 1;
+	out[0] = 2;
 	out[1] = s.count;
 	put16(out + 2, s.usbWorst);
 	put16(out + 4, s.usbFreezes);
@@ -295,6 +303,10 @@ void linkStatsTrace(uint8_t *out, uint8_t slot)
 		*q++ = g.misses;
 		*q++ = g.repeats;
 	}
+	q = out + LS_TRACE_V1_LEN;
+	for (uint32_t n : s.cycles)
+		q = put32(q, n);
+	put32(q, s.recoveries);
 }
 
 static uint8_t *putGaps(uint8_t *q, const LsSlot &s)

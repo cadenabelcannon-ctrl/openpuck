@@ -54,20 +54,51 @@ struct PollPlan {
 };
 
 struct PollHealth {
-	bool used = false, fallback = false;
+	bool used = false, confirmed = false, fallback = false;
 	uint8_t missed = 0;
+	static const uint8_t none = 0xff;
+	uint8_t recovering = none;
 
-	void finish(bool replied)
+	bool available() const
 	{
+		return !fallback && recovering == none;
+	}
+
+	// Count E3 cycles after retries. A relay can independently
+	// return input and must not validate a broken E3 turnaround.
+	bool finish(uint8_t slot, bool replied)
+	{
+		if (!available())
+			return false;
 		used = true;
-		if (replied)
+		if (replied) {
+			confirmed = true;
 			missed = 0;
-		else if (missed < 8 && ++missed == 8)
+			return false;
+		}
+		if (++missed < 8)
+			return false;
+		missed = 0;
+		if (!confirmed) {
 			fallback = true;
+			return false;
+		}
+		// Once E3 has worked, missing replies can be a transient
+		// fade. A fresh report on A lets us rearm on the next cycle.
+		recovering = slot;
+		return true;
+	}
+
+	void control(uint8_t slot, bool fresh)
+	{
+		if (fresh && slot == recovering)
+			recovering = none;
 	}
 
 	uint8_t status(PollMode requested) const
 	{
-		return requested | (used ? 4u : 0u) | (fallback ? 8u : 0u);
+		return requested | (used ? 4u : 0u) | (fallback ? 8u : 0u) |
+		       (recovering != none ? 16u : 0u) |
+		       (confirmed ? 32u : 0u) | 64u;
 	}
 };

@@ -526,7 +526,7 @@
             </select>
           </div>
           <p class="note" id="lsEngineState"></p>
-          <p class="note">All three use the packet ID fix. B lets the radio start listening automatically. C adds a 4 ms timer and sends input requests before rumble. B and C require a single bond and an established Switch Pro link. After eight cycles without input replies the puck returns to A until restarted or the mode changes.</p>
+          <p class="note">All three use the packet ID fix. B lets the radio start listening automatically. C adds a 4 ms timer and sends input requests before rumble. B and C require a single bond and an established Switch Pro link. <span id="lsRecoveryNote"></span></p>
         </div>
         <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
         <div id="lsSession">
@@ -537,7 +537,7 @@
         <button id="lsCopySession" class="hide">Copy session</button>
         <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This replaces the saved totals since boot or reset for the controller that requested shutdown.</p>
         <details class="more"><summary>How to read the counts</summary>
-          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. The USB interval measures time between queued Switch reports, including any suspend time. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
         </details>
       </section>
       <div class="chips" id="lsPolicy"></div>
@@ -2602,8 +2602,8 @@ function parseStats(f){
     const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
     for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
     if(f.length>=253) d.engine=f[252];
-    if((f[230]===1 || (f[230]===2 && d.engine!=null)) && f[231]<4)
-      d.saved={slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]===2?f[233]>>1:null, seconds:u32(f,234),
+    if((f[230]===1 || ((f[230]===2 || f[230]===3) && d.engine!=null)) && f[231]<4)
+      d.saved={slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
         st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
   }
   return d;
@@ -2612,15 +2612,26 @@ const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed po
 function engineText(e){
   if(e==null) return "Earlier firmware";
   const name=engineNames[e&3]||"Unknown mode";
-  if(e&8) return name+" · fell back to A";
+  if(e&8) return name+" · fell back to A for this boot";
+  if(e&16) return name+" · using A until fresh input returns";
   if(!(e&3)) return name;
+  if((e&64) && (e&4) && !(e&32)) return name+" · awaiting first input reply";
   return name+((e&4)?" · ran":" · has not run");
 }
 function traceText(f){
-  if(!f || f.length!==88 || f[0]!==1 || f[1]>8) return "Session detail unavailable.";
+  if(!f || !((f.length===88 && f[0]===1) || (f.length===104 && f[0]===2)) || f[1]>8) return "Session detail unavailable.";
   const ms=n=>n+(n===65535?"+":"")+" ms";
   const count=n=>n===255?"255+":String(n);
   const lines=[f[6]?"USB report queue · longest interval "+ms(u16(f,2))+" · "+u16(f,4)+" gaps ≥100 ms":"No Switch reports observed."];
+  if(f[0]===2){
+    const cycles=[88,92,96].map(i=>u32(f,i)), total=cycles.reduce((a,b)=>a+b,0);
+    const shares=cycles.map((n,i)=>{
+      const pct=100*n/total;
+      const share=!n?"0":n===total?"100":pct<0.1?"<0.1":pct>99.9?">99.9":pct.toFixed(1);
+      return "ABC"[i]+" "+share+"% ("+n+")";
+    });
+    lines.unshift(total?"Poll cycles · "+shares.join(" · ")+"\nTemporary recoveries · "+u32(f,100):"No poll counts recorded.");
+  }
   if(f[1]) lines.push("Recent input gaps ≥100 ms, newest first");
   for(let i=0;i<f[1];i++){
     const b=8+10*i;
@@ -2653,6 +2664,9 @@ function showLinkDetails(d,s){
   button.textContent=enabled?"on":"off";
   $("#lsEngineBox").classList.toggle("hide",d.engine==null);
   if(d.engine!=null){
+    $("#lsRecoveryNote").textContent=(d.engine&64)?
+      "After eight missed input requests, A takes over. Once B or C has received an input reply, fresh input on A resumes the test. A hardware fault or eight misses before the first reply keeps A on until restart or a mode change.":
+      "After eight cycles without input replies the puck returns to A until restarted or the mode changes.";
     const sel=$("#lsEngine");
     if(!sel.disabled) sel.value=String(d.engine&3);
     $("#lsEngineState").textContent=engineText(d.engine)+(d.slots.filter(s=>s.bonded).length>1?" · Multiple bonds detected. Using A.":"");

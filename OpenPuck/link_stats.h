@@ -9,6 +9,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "poll_plan.h"
 
 #define LS_STUTTER_MS 40u
 #define LS_FREEZE_MS 100u
@@ -22,12 +23,14 @@
 
 // Only missed-reply gaps are evidence for changing frequency.
 bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
-		   uint8_t channel = 0);
+		   uint8_t channel = 0, PollMode mode = POLL_CONTROL,
+		   bool recovery = false);
 void linkStatsUsbQueued(uint8_t slot, uint32_t now);
 void linkStatsHandoff(uint8_t mask);
 
 #define LS_SNAPSHOT_LEN 22u
-#define LS_TRACE_LEN (8u + 8u * 10u)
+#define LS_TRACE_V1_LEN (8u + 8u * 10u)
+#define LS_TRACE_LEN (LS_TRACE_V1_LEN + 4u * 4u)
 #define LS_RECORD_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
 extern uint8_t g_lastSession[LS_RECORD_LEN];
 void linkStatsTrace(uint8_t *out, uint8_t slot);

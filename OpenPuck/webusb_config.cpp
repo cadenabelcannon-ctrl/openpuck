@@ -598,7 +598,10 @@ static bool webusbSendRfStatus()
 //         last Switch summary: version, slot, channel, adaptive, seconds u32,
 //         stutters, freezes, worst ms u16, then the same four gap counts.
 //         v2 summary byte 3 is adaptive bit 0 and engine status shifted by 1.
-//         byte 252: current engine (bits 0-1), ran (bit 2), fallback (bit 3).
+//         byte 252 and v3 saved status: mode bits 0-1, ran bit 2,
+//         latched A bit 3, recovering bit 4, E3 replied bit 5,
+//         recovery supported bit 6. 0xB6 v2 appends four u32 counts
+//         for A, B, C and temporary entries into recovery.
 // Little-endian throughout.
 #define WB_PROF_LEN (3u + ET_COUNT + ET_COUNT * PP_COUNT * 4u)
 static uint8_t g_profFrame[2 + WB_PROF_LEN];
@@ -693,7 +696,9 @@ static void webusbSofDrain(void)
 		g_rfStatusRequest = false;
 	webusbSendReady(g_profReady, g_profFrame, sizeof g_profFrame);
 	webusbSendReady(g_statsReady, g_statsFrame, sizeof g_statsFrame);
-	webusbSendReady(g_traceReady, g_traceFrame, sizeof g_traceFrame);
+	if (g_traceReady)
+		webusbSendReady(g_traceReady, g_traceFrame,
+				2u + g_traceFrame[1]);
 }
 // ---- live wedge reporter (0xA9) --------------------------------------------------------------------------
 // THE one channel that survives a loop() wedge on boards that wipe .noinit/GPREGRET across the watchdog reset
@@ -971,7 +976,9 @@ void webusbPoll()
 				webusbBuildStats();
 			} else if (op == 0x2B && !g_traceReady) {
 				g_traceFrame[0] = 0xB6;
-				g_traceFrame[1] = LS_TRACE_LEN;
+				g_traceFrame[1] = g_lastSession[0] == 2 ?
+							  LS_TRACE_V1_LEN :
+							  LS_TRACE_LEN;
 				memcpy(g_traceFrame + 2,
 				       g_lastSession + LS_SNAPSHOT_LEN,
 				       LS_TRACE_LEN);

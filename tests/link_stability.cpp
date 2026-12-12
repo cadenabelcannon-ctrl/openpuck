@@ -101,7 +101,7 @@ static void testTrace()
 	g_linkRssi[0] = 75;
 	linkStatsPoll(0, true, true, 1100, 52);
 	linkStatsTrace(trace, 0);
-	assert(trace[0] == 1 && trace[1] == 1 && trace[6] == 1);
+	assert(trace[0] == 2 && trace[1] == 1 && trace[6] == 1);
 	assert(word(trace + 2) == 100 && word(trace + 4) == 1);
 	assert(trace[8] == 1 && word(trace + 12) == 100);
 	assert(trace[14] == 18 && trace[15] == 62);
@@ -143,17 +143,68 @@ static void testPolling()
 		start = tx;
 	}
 	assert(p.schedule(start + 20000) == start + 20024);
+}
+
+static void testRecovery(PollMode mode)
+{
+	PollHealth startup;
+	for (int i = 0; i < 8; ++i)
+		assert(!startup.finish(1, false));
+	assert(startup.fallback && !startup.available());
+	startup.control(1, true);
+	assert(!startup.available() && (startup.status(mode) & 8));
+
 	PollHealth h;
 	for (int i = 0; i < 7; ++i)
-		h.finish(false);
-	assert(h.status(POLL_TIMED) == 6);
-	h.finish(true);
-	assert(h.missed == 0 && !h.fallback);
-	for (int i = 0; i < 8; ++i)
-		h.finish(false);
-	assert(h.status(POLL_TURN) == 13);
-	h.finish(true);
-	assert(h.fallback);
+		assert(!h.finish(1, false));
+	assert(h.available());
+	assert(!h.finish(1, true));
+	assert(h.missed == 0 && h.confirmed);
+	for (int fade = 0; fade < 10; ++fade) {
+		for (int i = 0; i < 7; ++i)
+			assert(!h.finish(1, false));
+		assert(h.available());
+		assert(h.finish(1, false));
+		assert(!h.available() && !h.fallback);
+		assert((h.status(mode) & 24) == 16);
+		for (int i = 0; i < 250; ++i)
+			h.control(1, false);
+		h.control(0, true);
+		assert(!h.available());
+		h.control(1, true);
+		assert(h.available() && h.missed == 0);
+		assert((h.status(mode) & 24) == 0);
+		assert(!h.finish(1, true));
+	}
+	h.fallback = true;
+	h.control(1, true);
+	assert(!h.finish(1, true) && !h.available());
+}
+
+static void testExposure()
+{
+	uint8_t trace[LS_TRACE_LEN];
+	static_assert(LS_TRACE_LEN == 104, "extended trace");
+	linkStatsReset(0);
+	linkStatsPoll(0, false, false, 4);
+	linkStatsPoll(0, true, true, 8);
+	linkStatsPoll(0, true, true, 12, 52, POLL_TURN);
+	for (int n = 1; n <= 8; ++n)
+		linkStatsPoll(0, false, false, 12 + 4 * n, 52, POLL_TIMED,
+			      n == 8);
+	for (int n = 1; n <= 300; ++n)
+		linkStatsPoll(0, false, false, 44 + 4 * n);
+	linkStatsPoll(0, true, true, 1248);
+	linkStatsPoll(0, true, true, 1252, 52, POLL_TIMED);
+	linkStatsTrace(trace, 0);
+	assert(word(trace + 88) == 302 && word(trace + 92) == 1 &&
+	       word(trace + 96) == 9);
+	assert(word(trace + 100) == 1);
+	linkStatsTrace(trace, 1);
+	assert(!word(trace + 88) && !word(trace + 100));
+	linkStatsReset(1300);
+	linkStatsTrace(trace, 0);
+	assert(!word(trace + 88) && !word(trace + 100));
 }
 
 int main()
@@ -161,6 +212,9 @@ int main()
 	testCounters();
 	testTrace();
 	testPolling();
+	testRecovery(POLL_TURN);
+	testRecovery(POLL_TIMED);
+	testExposure();
 	const uint64_t only52 = 1ULL << ((52 - HP_CH_MIN) / 2);
 	assert(simulate(-60, only52, false) == 52);
 	assert(!simulate(-60, 0, false));

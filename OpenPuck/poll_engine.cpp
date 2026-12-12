@@ -94,7 +94,7 @@ uint8_t pollEngineStatus()
 PollMode pollEngineSelect(bool eligible)
 {
 	const PollMode selected = pollMode(cfgExtRead(CFG_EXT_ENGINE));
-	active = eligible && !health.fallback ? selected : POLL_CONTROL;
+	active = eligible && health.available() ? selected : POLL_CONTROL;
 	if (active == POLL_TIMED && !startClock()) {
 		health.fallback = true;
 		active = POLL_CONTROL;
@@ -122,9 +122,14 @@ bool pollEngineRoom(uint32_t budgetUs)
 	return !health.fallback && plan.room(ticks(), budgetUs);
 }
 
-void pollEngineFinish(bool replied)
+bool pollEngineFinish(uint8_t slot, bool replied)
 {
-	health.finish(replied);
+	return health.finish(slot, replied);
+}
+
+void pollEngineControl(uint8_t slot, bool fresh)
+{
+	health.control(slot, fresh);
 }
 
 PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
