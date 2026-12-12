@@ -1,6 +1,11 @@
 // The stock recovery watches average delivery. This optional policy
 // reacts to shorter bursts of missed replies. The caller supplies only
 // journal-approved alternatives and excludes polling stalls and stale data.
+//
+// A strong average can hide bursts long enough to freeze several
+// frames. Compare loss rates with confidence bounds, back off after
+// unhelpful moves and leave weak signals alone. Inputs come from the
+// caller so host tests can replay the same decisions without a radio.
 #pragma once
 #include <stdint.h>
 

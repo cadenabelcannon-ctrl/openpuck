@@ -7,6 +7,7 @@
 #include "rf_link.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "link_stats.h"
 #include <Adafruit_TinyUSB.h>
 #include <Adafruit_LittleFS.h>
 #include <InternalFileSystem.h>
@@ -982,5 +983,6 @@ void SwitchProController::task()
 		uint8_t p[63];
 		switchProBuild((uint8_t)s, p);
 		usbTxHid(&g_swPro[s], 0x30, p, sizeof p);
+		linkStatsUsbQueued(jcBondOf(s), millis());
 	}
 }

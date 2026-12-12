@@ -1,5 +1,11 @@
 // A fresh input report advances the controller sequence. Radio delivery
 // includes repeated reports. Track both to distinguish loss and stale input.
+//
+// Per-controller totals since reset and a rolling minute use connected
+// time so sessions of different lengths can be compared. Gaps at least
+// 2.5 s include reconnects and stay out of stutter rates. The separate
+// trace includes them. All writers run in loop context. Only an explicit
+// Switch shutdown queues a flash save, never a momentary outage.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -15,11 +21,16 @@
 	2 // the 0.9.67 recovery, a manual hop, or the journal builder
 
 // Only missed-reply gaps are evidence for changing frequency.
-bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now);
+bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
+		   uint8_t channel = 0);
+void linkStatsUsbQueued(uint8_t slot, uint32_t now);
 void linkStatsHandoff(uint8_t mask);
 
 #define LS_SNAPSHOT_LEN 22u
-extern uint8_t g_lastSession[LS_SNAPSHOT_LEN];
+#define LS_TRACE_LEN (8u + 8u * 10u)
+#define LS_RECORD_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
+extern uint8_t g_lastSession[LS_RECORD_LEN];
+void linkStatsTrace(uint8_t *out, uint8_t slot);
 void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,
 		       bool adaptive);
 // Closes finished seconds; call at least once a second.
@@ -38,6 +49,7 @@ struct LinkStatsPolicy {
 	uint8_t flags; // LSP_*
 	uint8_t futile; // hitch policy's futile-move streak
 	uint8_t recentHitches; // hitch policy's last-20 s count
+	uint8_t engine;
 };
 #define LSP_JUDGING \
 	0x01 // the hitch policy is watching the link (exactly one controller connected)
@@ -49,6 +61,6 @@ struct LinkStatsPolicy {
 #define LS_BASE_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
 // Payload of the 0xB5 frame (see webusb_config.cpp for the wire layout). Returns bytes written, 0 if cap is
 // too small.
-#define LS_FRAME_LEN (LS_BASE_LEN + 4u * 8u + LS_SNAPSHOT_LEN)
+#define LS_FRAME_LEN (LS_BASE_LEN + 4u * 8u + LS_SNAPSHOT_LEN + 1u)
 size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 			   const LinkStatsPolicy &pol);

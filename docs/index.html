@@ -516,15 +516,28 @@
           <button class="tog" id="lsAdaptive" role="switch" aria-checked="false">off</button>
         </div>
         <p class="note">Leave this off for standard recovery. When on, the puck can also move after repeated missed replies. It waits for neutral controls and only considers channels rated good in the RF journal.</p>
+        <div id="lsEngineBox" class="hide">
+          <div class="row setting" style="flex-wrap:wrap">
+            <label style="width:auto;flex-basis:auto" for="lsEngine">Switch Pro polling</label>
+            <select id="lsEngine" style="max-width:100%">
+              <option value="0">A · PID fix only</option>
+              <option value="1">B · Hardware turnaround</option>
+              <option value="2">C · Timed polling</option>
+            </select>
+          </div>
+          <p class="note" id="lsEngineState"></p>
+          <p class="note">All three use the packet ID fix. B lets the radio start listening automatically. C adds a 4 ms timer and sends input requests before rumble. B and C require a single bond and an established Switch Pro link. After eight cycles without input replies the puck returns to A until restarted or the mode changes.</p>
+        </div>
         <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
         <div id="lsSession">
           <div id="lsSavedInfo" style="line-height:1.55;margin-top:8px"></div>
           <div id="lsSavedGaps" class="note"></div>
+          <div id="lsTrace" class="note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
         </div>
         <button id="lsCopySession" class="hide">Copy session</button>
         <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This replaces the saved totals since boot or reset for the controller that requested shutdown.</p>
         <details class="more"><summary>How to read the counts</summary>
-          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. The USB interval measures time between queued Switch reports, including any suspend time. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
         </details>
       </section>
       <div class="chips" id="lsPolicy"></div>
@@ -2588,9 +2601,40 @@ function parseStats(f){
     d.extended=true;
     const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
     for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
-    if(f[230]===1 && f[231]<4)
-      d.saved={slot:f[231], ch:f[232], adaptive:!!f[233], seconds:u32(f,234),
+    if(f.length>=253) d.engine=f[252];
+    if((f[230]===1 || (f[230]===2 && d.engine!=null)) && f[231]<4)
+      d.saved={slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]===2?f[233]>>1:null, seconds:u32(f,234),
         st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
+  }
+  return d;
+}
+const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed polling"];
+function engineText(e){
+  if(e==null) return "Earlier firmware";
+  const name=engineNames[e&3]||"Unknown mode";
+  if(e&8) return name+" · fell back to A";
+  if(!(e&3)) return name;
+  return name+((e&4)?" · ran":" · has not run");
+}
+function traceText(f){
+  if(!f || f.length!==88 || f[0]!==1 || f[1]>8) return "Session detail unavailable.";
+  const ms=n=>n+(n===65535?"+":"")+" ms";
+  const count=n=>n===255?"255+":String(n);
+  const lines=[f[6]?"USB report queue · longest interval "+ms(u16(f,2))+" · "+u16(f,4)+" gaps ≥100 ms":"No Switch reports observed."];
+  if(f[1]) lines.push("Recent input gaps ≥100 ms, newest first");
+  for(let i=0;i<f[1];i++){
+    const b=8+10*i;
+    lines.push("At "+u32(f,b)+" s · "+ms(u16(f,b+4))+" · Ch "+f[b+6]+
+      (f[b+7]?" · −"+f[b+7]+" dBm":"")+" · "+count(f[b+8])+" missed · "+count(f[b+9])+" stale");
+  }
+  return lines.join("\n");
+}
+async function readLinkStats(){
+  await send([0x29]);
+  const d=parseStats(await readFrame(0xB5,110));
+  if(d?.saved?.engine!=null){
+    await send([0x2B]);
+    d.saved.trace=traceText(await readFrame(0xB6,88));
   }
   return d;
 }
@@ -2607,9 +2651,16 @@ function showLinkDetails(d,s){
   button.classList.toggle("active",enabled);
   button.setAttribute("aria-checked",String(enabled));
   button.textContent=enabled?"on":"off";
+  $("#lsEngineBox").classList.toggle("hide",d.engine==null);
+  if(d.engine!=null){
+    const sel=$("#lsEngine");
+    if(!sel.disabled) sel.value=String(d.engine&3);
+    $("#lsEngineState").textContent=engineText(d.engine)+(d.slots.filter(s=>s.bonded).length>1?" · Multiple bonds detected. Using A.":"");
+  }
   const saved=d.saved;
+  $("#lsTrace").textContent=saved?.trace||"";
   $("#lsSavedInfo").textContent=saved?
-    ["Controller "+(saved.slot+1), fmtMins(saved.seconds)+" connected", "ended on Ch "+saved.ch,
+    [engineText(saved.engine), "Controller "+(saved.slot+1), fmtMins(saved.seconds)+" connected", "ended on Ch "+saved.ch,
       "hitch moves "+(saved.adaptive?"on":"off"), "Stutters "+saved.st, "Freezes "+saved.fz,
       saved.worst?"Longest stutter "+saved.worst+" ms":""].filter(Boolean).join(" · "):
     "No session saved yet.";
@@ -2618,9 +2669,28 @@ function showLinkDetails(d,s){
 }
 $("#lsCopySession").onclick=async()=>{
   try{
-    await navigator.clipboard.writeText($("#lsSavedInfo").textContent+"\n"+$("#lsSavedGaps").textContent);
+    await navigator.clipboard.writeText([$("#lsSavedInfo"),$("#lsSavedGaps"),$("#lsTrace")].map(e=>e.textContent).filter(Boolean).join("\n"));
     toast("Session copied");
   }catch(e){ toast("Select and copy the session text instead",true); }
+};
+$("#lsEngine").onchange=async()=>{
+  const sel=$("#lsEngine"), wanted=Number(sel.value);
+  if(lsData?.engine==null || !dev || isDongle || backupBusy || rfBusy || rfBuilderActive){
+    sel.value=String((lsData?.engine||0)&3);
+    return;
+  }
+  sel.disabled=true;
+  try{
+    const d=await xchg(async()=>{
+      await send([0x02,103,wanted]);
+      if(!await readBlob()) return null;
+      return readLinkStats();
+    });
+    if(d) applyStats(d);
+    if(d?.engine!=null && (d.engine&3)===wanted) toast("Polling mode updated");
+    else toast("Could not confirm polling mode",true);
+  }catch(e){ toast("Could not confirm polling mode",true); }
+  finally{ sel.disabled=false; sel.value=String((lsData?.engine||0)&3); }
 };
 $("#lsAdaptive").onclick=async()=>{
   if(!lsData?.extended || !dev || isDongle || backupBusy || rfBusy || rfBuilderActive) return;
@@ -2630,8 +2700,7 @@ $("#lsAdaptive").onclick=async()=>{
     const d=await xchg(async()=>{
       await send([0x02,102,Number(wanted)]);
       if(!await readBlob()) return null;
-      await send([0x29]);
-      return parseStats(await readFrame(0xB5,110));
+      return readLinkStats();
     });
     if(d) applyStats(d);
     if(d?.extended && !!(d.flags&16)===wanted) toast("Channel setting updated");
@@ -2794,7 +2863,7 @@ async function opkPollExtras(){
   // applyBlob may have just started the lizard-map load or an RF status read; one reader at a time
   if(lizardBusy||rfBusy) return;
   if((opkCaps&CAP_STATS) && pollTick%3===0){
-    await send([0x29]); const d=parseStats(await readFrame(0xB5,110)); if(d) applyStats(d);
+    const d=await readLinkStats(); if(d) applyStats(d);
   }
   if((opkCaps&CAP_PROFILES) && (!profData || pollTick%8===4)){
     await send([0x26]); const d=await readProfiles(); if(d){ profData=d; renderProfiles(); }

@@ -4,7 +4,18 @@
 #include "rf_link.h"
 #include <string.h>
 
+struct Gap {
+	uint32_t start;
+	uint16_t duration;
+	uint8_t channel, rssi, misses, repeats;
+};
+
 struct LsSlot {
+	Gap trace[8];
+	uint32_t lastUsb;
+	uint16_t usbWorst, usbFreezes;
+	uint8_t head, count, lastChannel, lastRssi;
+	bool haveUsb;
 	uint32_t lastReplyMs, lastFreshMs, lastPollMs;
 	bool haveReply, haveFresh, late, handoff;
 	uint16_t gapsLong, gapsLate, gapsStale, gapsHop;
@@ -60,7 +71,28 @@ void linkStatsHandoff(uint8_t mask)
 			s_slot[k].handoff = true;
 }
 
-bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now)
+// The Switch task checks endpoint readiness before queueing a 0x30.
+// This measures gaps producing reports, not host receipt or display time.
+void linkStatsUsbQueued(uint8_t slot, uint32_t now)
+{
+	if (slot >= NSLOT)
+		return;
+	LsSlot &s = s_slot[slot];
+	if (!s.haveFresh)
+		return;
+	const uint32_t gap = now - s.lastUsb;
+	if (s.haveUsb) {
+		if (gap > s.usbWorst)
+			s.usbWorst = sat16(gap);
+		if (gap >= LS_FREEZE_MS)
+			increment(s.usbFreezes);
+	}
+	s.haveUsb = true;
+	s.lastUsb = now;
+}
+
+bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
+		   uint8_t channel)
 {
 	if (slot >= NSLOT)
 		return false;
@@ -104,6 +136,21 @@ bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now)
 		else
 			loss = true;
 	}
+	// Save signal at the last fresh input, before recovery updates it.
+	if (s.haveFresh && gap >= LS_FREEZE_MS) {
+		Gap &g = s.trace[s.head];
+		g.start = (s.lastFreshMs - s_resetMs) / 1000u;
+		g.duration = sat16(gap);
+		g.channel = s.lastChannel;
+		g.rssi = s.lastRssi;
+		g.misses = s.misses > 255 ? 255 : s.misses;
+		g.repeats = s.repeats > 255 ? 255 : s.repeats;
+		s.head = (s.head + 1u) % 8u;
+		if (s.count < 8)
+			s.count++;
+	}
+	s.lastChannel = channel;
+	s.lastRssi = g_linkRssi[slot];
 	s.lastFreshMs = now;
 	s.haveFresh = true;
 	s.late = s.handoff = false;
@@ -226,7 +273,29 @@ static uint8_t *put32(uint8_t *q, uint32_t v)
 	return q;
 }
 
-uint8_t g_lastSession[LS_SNAPSHOT_LEN];
+uint8_t g_lastSession[LS_RECORD_LEN];
+
+// Separate 0xB6 read keeps 0xB5 below the vendor FIFO limit.
+void linkStatsTrace(uint8_t *out, uint8_t slot)
+{
+	const LsSlot &s = s_slot[slot];
+	memset(out, 0, LS_TRACE_LEN);
+	out[0] = 1;
+	out[1] = s.count;
+	put16(out + 2, s.usbWorst);
+	put16(out + 4, s.usbFreezes);
+	out[6] = s.haveUsb;
+	uint8_t *q = out + 8;
+	for (unsigned i = 0; i < s.count; ++i) {
+		const Gap &g = s.trace[(s.head + 7u - i) % 8u];
+		q = put32(q, g.start);
+		q = put16(q, g.duration);
+		*q++ = g.channel;
+		*q++ = g.rssi;
+		*q++ = g.misses;
+		*q++ = g.repeats;
+	}
+}
 
 static uint8_t *putGaps(uint8_t *q, const LsSlot &s)
 {
@@ -318,5 +387,6 @@ size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 		q = putGaps(q, s_slot[k]);
 	memcpy(q, g_lastSession, LS_SNAPSHOT_LEN);
 	q += LS_SNAPSHOT_LEN;
+	*q++ = pol.engine;
 	return (size_t)(q - out);
 }

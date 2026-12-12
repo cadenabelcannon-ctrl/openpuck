@@ -1,0 +1,73 @@
+// Switch Pro poll timing. All deadlines are in the same 1 MHz timer domain.
+#pragma once
+#include <stdint.h>
+
+enum PollMode : uint8_t { POLL_CONTROL, POLL_TURN, POLL_TIMED };
+
+inline PollMode pollMode(uint8_t value)
+{
+	return value <= POLL_TIMED ? (PollMode)value : POLL_CONTROL;
+}
+
+inline uint8_t pollS1(uint8_t pid)
+{
+	return ((pid & 3u) << 1) | 1u;
+}
+
+// A handoff consumes a PID without sending a relay. Independent counters
+// can then alias even if both were initialized two IDs apart.
+inline uint8_t relayS1(uint8_t pid)
+{
+	return pollS1(pid + 2u);
+}
+
+struct PollPlan {
+	static const uint32_t period = 4000, lead = 300, guard = 24;
+	uint32_t next = 0;
+	bool valid = false;
+
+	bool ready(uint32_t now) const
+	{
+		return !valid || (int32_t)(next - now) <= (int32_t)lead;
+	}
+
+	uint32_t schedule(uint32_t now)
+	{
+		// A late loop starts a new period. Never emit a catch-up
+		// burst or arm a compare in the past (71 minutes to wrap).
+		const int32_t delta = (int32_t)(next - now);
+		uint32_t start = valid && delta >= (int32_t)guard &&
+						 delta <= (int32_t)lead ?
+					 next :
+					 now + guard;
+		next = start + period;
+		valid = true;
+		return start;
+	}
+
+	bool room(uint32_t now, uint32_t budget) const
+	{
+		const int32_t left = (int32_t)(next - now);
+		return valid && left > (int32_t)budget &&
+		       left <= (int32_t)period;
+	}
+};
+
+struct PollHealth {
+	bool used = false, fallback = false;
+	uint8_t missed = 0;
+
+	void finish(bool replied)
+	{
+		used = true;
+		if (replied)
+			missed = 0;
+		else if (missed < 8 && ++missed == 8)
+			fallback = true;
+	}
+
+	uint8_t status(PollMode requested) const
+	{
+		return requested | (used ? 4u : 0u) | (fallback ? 8u : 0u);
+	}
+};

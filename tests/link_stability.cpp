@@ -1,6 +1,7 @@
 // c++ -std=c++11 -IOpenPuck tests/link_stability.cpp OpenPuck/{link_stats,hitch_policy}.cpp -o /tmp/link-test && /tmp/link-test
 #include "hitch_policy.h"
 #include "link_stats.h"
+#include "poll_plan.h"
 #include "rf_link.h"
 #include <assert.h>
 #include <stdio.h>
@@ -37,12 +38,13 @@ static void testCounters()
 	for (int i = 14; i < 22; i += 2)
 		assert(word(p + i) == 1);
 	linkStatsTick(4000);
-	LinkStatsPolicy policy = { 52, LSP_ADAPTIVE, 0, 0 };
+	LinkStatsPolicy policy = { 52, LSP_ADAPTIVE, 0, 0, 6 };
 	uint8_t frame[LS_FRAME_LEN] = {};
-	static_assert(LS_FRAME_LEN == 252, "panel wire layout");
+	static_assert(LS_FRAME_LEN == 253, "panel wire layout");
 	assert(!linkStatsBuildFrame(frame, sizeof frame - 1, 4000, policy));
 	assert(linkStatsBuildFrame(frame, sizeof frame, 4000, policy) ==
 	       sizeof frame);
+	assert(frame[252] == 6);
 	assert(word(frame + 12) == 4 && word(frame + 14) == 3);
 	assert(word(frame + 37) == 0);
 	assert(!memcmp(frame + 198, p + 14, 8));
@@ -84,9 +86,81 @@ static uint8_t simulate(int signal, uint64_t allowed, bool stale)
 	return 0;
 }
 
+static void testTrace()
+{
+	uint8_t trace[LS_TRACE_LEN];
+	linkStatsReset(0);
+	linkStatsUsbQueued(0, 1);
+	g_linkRssi[0] = 62;
+	linkStatsPoll(0, true, true, 1000, 18);
+	linkStatsUsbQueued(0, 1001);
+	linkStatsUsbQueued(0, 1100);
+	linkStatsUsbQueued(0, 1200);
+	linkStatsPoll(0, false, false, 1004, 18);
+	linkStatsPoll(0, true, false, 1008, 18);
+	g_linkRssi[0] = 75;
+	linkStatsPoll(0, true, true, 1100, 52);
+	linkStatsTrace(trace, 0);
+	assert(trace[0] == 1 && trace[1] == 1 && trace[6] == 1);
+	assert(word(trace + 2) == 100 && word(trace + 4) == 1);
+	assert(trace[8] == 1 && word(trace + 12) == 100);
+	assert(trace[14] == 18 && trace[15] == 62);
+	assert(trace[16] == 1 && trace[17] == 1);
+	for (unsigned i = 1; i <= 10; ++i)
+		linkStatsPoll(0, true, true, 1100 + 1000 * i, i);
+	linkStatsPoll(0, true, true, 100000, 40);
+	linkStatsTrace(trace, 0);
+	assert(trace[1] == 8 && word(trace + 12) == 65535);
+	assert(trace[14] == 10 && trace[84] == 3);
+	linkStatsTrace(trace, 1);
+	assert(!trace[1] && !trace[6]);
+	linkStatsReset(100001);
+	linkStatsTrace(trace, 0);
+	assert(!trace[1] && !trace[6]);
+}
+
+static void testPolling()
+{
+	assert(pollMode(255) == POLL_CONTROL && pollMode(3) == POLL_CONTROL);
+	for (unsigned i = 0; i < 256; ++i) {
+		for (unsigned hops = 0; hops < 16; ++hops) {
+			uint8_t pid = i + hops;
+			assert((pollS1(pid) ^ relayS1(pid)) == 4);
+			assert(pollS1(pid - 1) != relayS1(pid));
+			assert(pollS1(pid + 1) != relayS1(pid));
+		}
+	}
+	PollPlan p;
+	uint32_t start = p.schedule(0xffffffe0u);
+	assert(start == 0xfffffff8u);
+	for (unsigned i = 0; i < 2200000; ++i) {
+		assert(!p.ready(start + 3699) && p.ready(start + 3700));
+		assert(p.room(start + 2099, 1900));
+		assert(!p.room(start + 2100, 1900));
+		assert(!p.room(start + 4001, 900));
+		uint32_t tx = p.schedule(start + 3700 + i % 277);
+		assert(tx - start == 4000);
+		start = tx;
+	}
+	assert(p.schedule(start + 20000) == start + 20024);
+	PollHealth h;
+	for (int i = 0; i < 7; ++i)
+		h.finish(false);
+	assert(h.status(POLL_TIMED) == 6);
+	h.finish(true);
+	assert(h.missed == 0 && !h.fallback);
+	for (int i = 0; i < 8; ++i)
+		h.finish(false);
+	assert(h.status(POLL_TURN) == 13);
+	h.finish(true);
+	assert(h.fallback);
+}
+
 int main()
 {
 	testCounters();
+	testTrace();
+	testPolling();
 	const uint64_t only52 = 1ULL << ((52 - HP_CH_MIN) / 2);
 	assert(simulate(-60, only52, false) == 52);
 	assert(!simulate(-60, 0, false));

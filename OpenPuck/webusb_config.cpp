@@ -1,3 +1,4 @@
+#include "poll_engine.h"
 #include "webusb_config.h"
 #include "board_config.h"
 #include "config.h"
@@ -596,10 +597,14 @@ static bool webusbSendRfStatus()
 //         optional tail: 4 x (long, poll pause, stale, handoff u16)
 //         last Switch summary: version, slot, channel, adaptive, seconds u32,
 //         stutters, freezes, worst ms u16, then the same four gap counts.
+//         v2 summary byte 3 is adaptive bit 0 and engine status shifted by 1.
+//         byte 252: current engine (bits 0-1), ran (bit 2), fallback (bit 3).
 // Little-endian throughout.
 #define WB_PROF_LEN (3u + ET_COUNT + ET_COUNT * PP_COUNT * 4u)
 static uint8_t g_profFrame[2 + WB_PROF_LEN];
 static uint8_t g_statsFrame[2 + LS_FRAME_LEN];
+static uint8_t g_traceFrame[2 + LS_TRACE_LEN];
+static volatile bool g_traceReady;
 static volatile bool g_profReady = false, g_statsReady = false;
 static_assert(CFG_TUD_VENDOR_TX_BUFSIZE >= 2 + LS_FRAME_LEN,
 	      "0xB5 frame must fit the vendor TX FIFO");
@@ -688,6 +693,7 @@ static void webusbSofDrain(void)
 		g_rfStatusRequest = false;
 	webusbSendReady(g_profReady, g_profFrame, sizeof g_profFrame);
 	webusbSendReady(g_statsReady, g_statsFrame, sizeof g_statsFrame);
+	webusbSendReady(g_traceReady, g_traceFrame, sizeof g_traceFrame);
 }
 // ---- live wedge reporter (0xA9) --------------------------------------------------------------------------
 // THE one channel that survives a loop() wedge on boards that wipe .noinit/GPREGRET across the watchdog reset
@@ -898,7 +904,7 @@ void webusbPoll()
 			// 0x16 = test rumble (v21); extend this range whenever a new opcode is added, or the
 			// parser drops it as garbage and the handler below never runs.
 			if ((op < 0x01 || op > 0x1A) &&
-			    (op < 0x20 || op > 0x2A)) { // resync: drop one byte
+			    (op < 0x20 || op > 0x2B)) { // resync: drop one byte
 				memmove(buf, buf + 1, --n);
 				continue;
 			}
@@ -963,6 +969,14 @@ void webusbPoll()
 				if (op == 0x2A)
 					linkStatsReset(millis());
 				webusbBuildStats();
+			} else if (op == 0x2B && !g_traceReady) {
+				g_traceFrame[0] = 0xB6;
+				g_traceFrame[1] = LS_TRACE_LEN;
+				memcpy(g_traceFrame + 2,
+				       g_lastSession + LS_SNAPSHOT_LEN,
+				       LS_TRACE_LEN);
+				__DMB();
+				g_traceReady = true;
 			}
 			// 0x09: export all bond slots (clone backup). One 0xA7 frame, sent from the usbd task.
 			else if (op == 0x09) {
@@ -1407,6 +1421,12 @@ void webusbPoll()
 					(void)rfRecoveryRequestHop(v);
 					g_rfStatusRequest = true;
 					persist = false;
+					break;
+				case 103:
+					if (v <= POLL_TIMED) {
+						cfgExtWrite(CFG_EXT_ENGINE, v);
+						pollEngineReset();
+					}
 					break;
 				case 102:
 					cfgExtWrite(CFG_EXT_HITCH_MOVES,

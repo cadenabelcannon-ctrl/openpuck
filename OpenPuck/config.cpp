@@ -1,3 +1,4 @@
+#include "poll_engine.h"
 #include "config.h"
 #include "link_stats.h"
 #include "rf_link.h" // g_rxWin (poll RX window persisted here)
@@ -153,7 +154,7 @@ void requestCfgSave()
 // Steam+Y queues a single snapshot. Never touch flash from the poll path.
 static const char sessionFile[] = "/switch.bin";
 static const char sessionTmp[] = "/switch.tmp";
-static uint8_t pendingSession[LS_SNAPSHOT_LEN];
+static uint8_t pendingSession[LS_RECORD_LEN];
 static uint32_t shutdownMs;
 static bool sessionPending;
 
@@ -163,6 +164,9 @@ void queueSwitchSummary(uint8_t slot, uint8_t channel)
 		return;
 	linkStatsSnapshot(pendingSession, slot, channel,
 			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
+	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
+	pendingSession[0] = 2;
+	pendingSession[3] |= pollEngineStatus() << 1;
 	shutdownMs = millis();
 	sessionPending = true;
 }
@@ -181,10 +185,10 @@ static void saveSwitchSummary()
 	File f(InternalFS);
 	if (!f.open(sessionTmp, FILE_O_WRITE))
 		return;
-	const size_t n = f.write(pendingSession, LS_SNAPSHOT_LEN);
+	const size_t n = f.write(pendingSession, LS_RECORD_LEN);
 	f.close();
-	if (n == LS_SNAPSHOT_LEN && InternalFS.rename(sessionTmp, sessionFile))
-		memcpy(g_lastSession, pendingSession, LS_SNAPSHOT_LEN);
+	if (n == LS_RECORD_LEN && InternalFS.rename(sessionTmp, sessionFile))
+		memcpy(g_lastSession, pendingSession, LS_RECORD_LEN);
 	else
 		InternalFS.remove(sessionTmp);
 }
@@ -245,8 +249,9 @@ void loadCfg()
 {
 	File summary(InternalFS);
 	if (summary.open(sessionFile, FILE_O_READ)) {
-		if (summary.read(g_lastSession, LS_SNAPSHOT_LEN) !=
-		    LS_SNAPSHOT_LEN)
+		const int n = summary.read(g_lastSession, LS_RECORD_LEN);
+		if (!((n == LS_SNAPSHOT_LEN && g_lastSession[0] == 1) ||
+		      (n == LS_RECORD_LEN && g_lastSession[0] == 2)))
 			g_lastSession[0] = 0;
 		summary.close();
 	}
