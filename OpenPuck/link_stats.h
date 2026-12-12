@@ -1,13 +1,5 @@
-// link_stats.h -- connection-quality numbers for the WebUSB panel: input stutters as the player feels them, and
-// a log of the channel moves the puck made.
-//
-// A stutter is a gap of LS_STUTTER_MS or more between two fresh reports from the same controller (several
-// 60 fps frames of stale input); a freeze is one of LS_FREEZE_MS or more. Gaps longer than LS_GAP_MAX_MS are a
-// reconnect, not a stutter, and are left out. Counts are kept per controller over a rolling LS_WINDOW_S window
-// and as totals since the last reset (boot or the panel's Reset button), along with how many seconds the
-// controller was connected, so a rate per connected minute can be compared across boards and rooms.
-//
-// Loop context only (rf_link's poll path and hitchTask, and webusbPoll building the frame).
+// A fresh input report advances the controller sequence. Radio delivery
+// includes repeated reports. Track both to distinguish loss and stale input.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -22,8 +14,14 @@
 #define LS_CAUSE_OTHER \
 	2 // the 0.9.67 recovery, a manual hop, or the journal builder
 
-// One poll cycle for a slot: replied = a fresh report arrived.
-void linkStatsPoll(uint8_t slot, bool replied, uint32_t now);
+// Only missed-reply gaps are evidence for changing frequency.
+bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now);
+void linkStatsHandoff(uint8_t mask);
+
+#define LS_SNAPSHOT_LEN 22u
+extern uint8_t g_lastSession[LS_SNAPSHOT_LEN];
+void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,
+		       bool adaptive);
 // Closes finished seconds; call at least once a second.
 void linkStatsTick(uint32_t now);
 // Zero every counter and the move log (the panel's Reset button).
@@ -47,8 +45,10 @@ struct LinkStatsPolicy {
 #define LSP_PENDING 0x04 // a move it asked for is in flight
 #define LSP_AUTO 0x08 // automatic channel moves are enabled at all
 
+#define LSP_ADAPTIVE 0x10
+#define LS_BASE_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
 // Payload of the 0xB5 frame (see webusb_config.cpp for the wire layout). Returns bytes written, 0 if cap is
 // too small.
-#define LS_FRAME_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
+#define LS_FRAME_LEN (LS_BASE_LEN + 4u * 8u + LS_SNAPSHOT_LEN)
 size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 			   const LinkStatsPolicy &pol);

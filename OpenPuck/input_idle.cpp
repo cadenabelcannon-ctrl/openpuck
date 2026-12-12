@@ -34,9 +34,9 @@ bool inputIdleQuiet()
 {
 	const unsigned long now = millis();
 	for (int s = 0; s < NSLOT; s++) {
-		// only controllers currently answering polls count
-		if (!g_slot[s].used || !g_connReplyMs[s] ||
-		    now - g_connReplyMs[s] >= 300u)
+		// A short RF outage during play must not trigger a flash
+		// erase just as the controller is trying to recover.
+		if (!g_slot[s].used)
 			continue;
 		if (s_lastActiveMs[s] &&
 		    now - s_lastActiveMs[s] < INPUT_IDLE_QUIET_MS)

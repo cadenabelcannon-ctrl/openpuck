@@ -12,5 +12,5 @@
 
 // rf_link, once per decoded input report. rawButtons = the report's TB_* bits before any masking.
 void inputIdleNote(uint8_t slot, uint32_t rawButtons, const PuckInput &in);
-// true when no connected controller has been touched for INPUT_IDLE_QUIET_MS, or none is connected
+// Keep the full quiet interval even when a controller stops replying.
 bool inputIdleQuiet();

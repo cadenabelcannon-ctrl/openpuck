@@ -1,4 +1,5 @@
 #include "config.h"
+#include "link_stats.h"
 #include "rf_link.h" // g_rxWin (poll RX window persisted here)
 #include "haptics.h" // g_hapticBlockOn, g_hapticBlockMs
 #include "paddle_profiles.h" // paddleProfilesSaveIfDirty()
@@ -148,8 +149,50 @@ void requestCfgSave()
 	}
 }
 
+// Keep diagnostics out of cfg.bin: a failed write must not risk settings.
+// Steam+Y queues a single snapshot. Never touch flash from the poll path.
+static const char sessionFile[] = "/switch.bin";
+static const char sessionTmp[] = "/switch.tmp";
+static uint8_t pendingSession[LS_SNAPSHOT_LEN];
+static uint32_t shutdownMs;
+static bool sessionPending;
+
+void queueSwitchSummary(uint8_t slot, uint8_t channel)
+{
+	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
+		return;
+	linkStatsSnapshot(pendingSession, slot, channel,
+			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
+	shutdownMs = millis();
+	sessionPending = true;
+}
+
+static void saveSwitchSummary()
+{
+	const uint32_t age = millis() - shutdownMs;
+	if (age >= 5000u) {
+		sessionPending = false;
+		return;
+	}
+	if (age < 1000u || anySlotLinkUp() || !inputIdleQuiet())
+		return;
+	sessionPending = false;
+	InternalFS.remove(sessionTmp);
+	File f(InternalFS);
+	if (!f.open(sessionTmp, FILE_O_WRITE))
+		return;
+	const size_t n = f.write(pendingSession, LS_SNAPSHOT_LEN);
+	f.close();
+	if (n == LS_SNAPSHOT_LEN && InternalFS.rename(sessionTmp, sessionFile))
+		memcpy(g_lastSession, pendingSession, LS_SNAPSHOT_LEN);
+	else
+		InternalFS.remove(sessionTmp);
+}
+
 void cfgSaveTask()
 {
+	if (sessionPending)
+		saveSwitchSummary();
 	if (!s_savePending)
 		return;
 	if (!inputIdleQuiet() &&
@@ -200,6 +243,13 @@ void saveCfg()
 
 void loadCfg()
 {
+	File summary(InternalFS);
+	if (summary.open(sessionFile, FILE_O_READ)) {
+		if (summary.read(g_lastSession, LS_SNAPSHOT_LEN) !=
+		    LS_SNAPSHOT_LEN)
+			g_lastSession[0] = 0;
+		summary.close();
+	}
 	Cfg c;
 	memset(g_cfgExt, 0xFF, sizeof g_cfgExt);
 	// 0xFF prefill: bytes a SHORT (pre-tail) cfg.bin never wrote stay 0xFF, which is not a valid mode/flag, so

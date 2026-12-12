@@ -5,8 +5,10 @@
 #include <string.h>
 
 struct LsSlot {
-	uint32_t lastReplyMs;
-	bool haveReply;
+	uint32_t lastReplyMs, lastFreshMs, lastPollMs;
+	bool haveReply, haveFresh, late, handoff;
+	uint16_t gapsLong, gapsLate, gapsStale, gapsHop;
+	uint16_t misses, repeats;
 	// the second being counted
 	uint16_t secPolls, secReplies, secWorst;
 	uint8_t secStut, secFrz;
@@ -45,32 +47,68 @@ static uint16_t sat16(uint32_t v)
 	return v > 0xFFFFu ? 0xFFFFu : (uint16_t)v;
 }
 
-void linkStatsPoll(uint8_t slot, bool replied, uint32_t now)
+static void increment(uint16_t &n)
+{
+	if (n < 0xFFFFu)
+		n++;
+}
+
+void linkStatsHandoff(uint8_t mask)
+{
+	for (unsigned k = 0; k < NSLOT; ++k)
+		if (mask & (1u << k))
+			s_slot[k].handoff = true;
+}
+
+bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now)
 {
 	if (slot >= NSLOT)
-		return;
+		return false;
 	LsSlot &s = s_slot[slot];
-	// only polls of a live link count toward delivery: cold/absent bonds are retried slowly and always miss
-	const bool live = s.haveReply && now - s.lastReplyMs < LS_GAP_MAX_MS;
-	if (live || replied)
+	if (replied || (s.haveReply && now - s.lastReplyMs < LS_GAP_MAX_MS))
 		s.secPolls++;
-	if (!replied)
-		return;
-	s.secReplies++;
-	s.secConn = true;
-	if (live) {
-		const uint32_t gap = now - s.lastReplyMs;
-		if (gap >= LS_STUTTER_MS) {
-			if (s.secStut < 0xFF)
-				s.secStut++;
-			if (gap >= LS_FREEZE_MS && s.secFrz < 0xFF)
-				s.secFrz++;
-			if (gap > s.secWorst)
-				s.secWorst = (uint16_t)gap;
-		}
+	if (replied) {
+		s.secReplies++;
+		s.secConn = true;
+		s.haveReply = true;
+		s.lastReplyMs = now;
 	}
-	s.lastReplyMs = now;
-	s.haveReply = true;
+
+	// A stalled loop (e.g. flash erase) can look like RF loss. Don't
+	// trade channels on a gap when we weren't polling the controller.
+	if (s.haveFresh && now - s.lastPollMs >= LS_STUTTER_MS)
+		s.late = true;
+	s.lastPollMs = now;
+	if (!fresh) {
+		increment(replied ? s.repeats : s.misses);
+		return false;
+	}
+	bool loss = false;
+	const uint32_t gap = now - s.lastFreshMs;
+	if (s.haveFresh && gap >= LS_GAP_MAX_MS) {
+		// This also includes intentional power cycles.
+		increment(s.gapsLong);
+	} else if (s.haveFresh && gap >= LS_STUTTER_MS) {
+		if (s.secStut < 0xFF)
+			s.secStut++;
+		if (gap >= LS_FREEZE_MS && s.secFrz < 0xFF)
+			s.secFrz++;
+		if (gap > s.secWorst)
+			s.secWorst = (uint16_t)gap;
+		if (s.handoff)
+			increment(s.gapsHop);
+		else if (s.late)
+			increment(s.gapsLate);
+		else if (s.repeats >= s.misses)
+			increment(s.gapsStale);
+		else
+			loss = true;
+	}
+	s.lastFreshMs = now;
+	s.haveFresh = true;
+	s.late = s.handoff = false;
+	s.misses = s.repeats = 0;
+	return loss;
 }
 
 static uint16_t windowStutters(uint8_t *connOut)
@@ -144,14 +182,7 @@ void linkStatsTick(uint32_t now)
 
 void linkStatsReset(uint32_t now)
 {
-	for (int k = 0; k < NSLOT; k++) {
-		LsSlot &s = s_slot[k];
-		const uint32_t keepMs = s.lastReplyMs;
-		const bool keepHave = s.haveReply;
-		memset(&s, 0, sizeof s);
-		s.lastReplyMs = keepMs;
-		s.haveReply = keepHave;
-	}
+	memset(s_slot, 0, sizeof s_slot);
 	memset(s_gStut, 0, sizeof s_gStut);
 	memset(s_gConn, 0, sizeof s_gConn);
 	s_logN = s_logHead = 0;
@@ -195,6 +226,32 @@ static uint8_t *put32(uint8_t *q, uint32_t v)
 	return q;
 }
 
+uint8_t g_lastSession[LS_SNAPSHOT_LEN];
+
+static uint8_t *putGaps(uint8_t *q, const LsSlot &s)
+{
+	q = put16(q, s.gapsLong);
+	q = put16(q, s.gapsLate);
+	q = put16(q, s.gapsStale);
+	return put16(q, s.gapsHop);
+}
+
+void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,
+		       bool adaptive)
+{
+	const LsSlot &s = s_slot[slot];
+	uint8_t *q = out;
+	*q++ = 1;
+	*q++ = slot;
+	*q++ = channel;
+	*q++ = adaptive;
+	q = put32(q, s.totConnSec + (s.secConn ? 1u : 0u));
+	q = put16(q, sat16(s.totStut + s.secStut));
+	q = put16(q, sat16(s.totFrz + s.secFrz));
+	q = put16(q, s.totWorst > s.secWorst ? s.totWorst : s.secWorst);
+	putGaps(q, s);
+}
+
 size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 			   const LinkStatsPolicy &pol)
 {
@@ -231,10 +288,10 @@ size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 		q = put16(q, worst);
 		q = put16(q, polls ? (uint16_t)((replies * 1000u) / polls) :
 				     0xFFFFu);
-		q = put32(q, s.totStut);
-		q = put32(q, s.totFrz);
+		q = put32(q, s.totStut + s.secStut);
+		q = put32(q, s.totFrz + s.secFrz);
 		q = put32(q, s.totConnSec);
-		q = put16(q, s.totWorst);
+		q = put16(q, s.totWorst > s.secWorst ? s.totWorst : s.secWorst);
 	}
 	*q++ = s_logN;
 	// newest first
@@ -256,5 +313,10 @@ size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 			q += 11;
 		}
 	}
+	// Preserve the v1 prefix for older configurators.
+	for (int k = 0; k < NSLOT; k++)
+		q = putGaps(q, s_slot[k]);
+	memcpy(q, g_lastSession, LS_SNAPSHOT_LEN);
+	q += LS_SNAPSHOT_LEN;
 	return (size_t)(q - out);
 }
