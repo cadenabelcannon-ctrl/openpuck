@@ -593,6 +593,9 @@ static bool webusbSendRfStatus()
 //                      [stutters total u32][freezes total u32][connected s total u32][worst gap total u16]
 //         [log count] + LS_LOG_MAX x [age s u16][from][to][cause | 0x80 ok][before u16][before conn s]
 //                      [after u16 (0xFFFF pending, 0xFFFE none)][after conn s]   (newest first)
+//         optional tail: 4 x (long, poll pause, stale, handoff u16)
+//         last Switch summary: version, slot, channel, adaptive, seconds u32,
+//         stutters, freezes, worst ms u16, then the same four gap counts.
 // Little-endian throughout.
 #define WB_PROF_LEN (3u + ET_COUNT + ET_COUNT * PP_COUNT * 4u)
 static uint8_t g_profFrame[2 + WB_PROF_LEN];
@@ -1405,6 +1408,10 @@ void webusbPoll()
 					g_rfStatusRequest = true;
 					persist = false;
 					break;
+				case 102:
+					cfgExtWrite(CFG_EXT_HITCH_MOVES,
+						    v ? 1 : 0);
+					break;
 				case 101:
 					if (v)
 						(void)rfRecoveryRequestJournalBuilder();
@@ -1421,8 +1428,9 @@ void webusbPoll()
 						if (status.channel[i].channel !=
 						    v)
 							continue;
-						(void)saveRfStartupLastGoodChannel(
-							v);
+						if (saveRfStartupLastGoodChannel(
+							    v))
+							saveCfg();
 						break;
 					}
 					g_rfStatusRequest = true;

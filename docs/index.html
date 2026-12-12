@@ -508,6 +508,25 @@
         <div class="stat"><div class="k">Connected</div><div class="v" id="lsConn">—</div><div class="s" id="lsConnS">&nbsp;</div></div>
         <div class="stat"><div class="k">Longest gap</div><div class="v" id="lsWorstTot">—</div><div class="s">since reset</div></div>
       </div>
+      <section id="lsDetail" class="hide">
+        <div class="colhead" style="margin-top:18px">Input gaps since reset</div>
+        <p class="note" id="lsGaps"></p>
+        <div class="row setting">
+          <label style="width:auto;flex-basis:auto" for="lsAdaptive">Hitch-driven channel moves</label>
+          <button class="tog" id="lsAdaptive" role="switch" aria-checked="false">off</button>
+        </div>
+        <p class="note">Leave this off for standard recovery. When on, the puck can also move after repeated missed replies. It waits for neutral controls and only considers channels rated good in the RF journal.</p>
+        <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
+        <div id="lsSession">
+          <div id="lsSavedInfo" style="line-height:1.55;margin-top:8px"></div>
+          <div id="lsSavedGaps" class="note"></div>
+        </div>
+        <button id="lsCopySession" class="hide">Copy session</button>
+        <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This replaces the saved totals since boot or reset for the controller that requested shutdown.</p>
+        <details class="more"><summary>How to read the counts</summary>
+          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+        </details>
+      </section>
       <div class="chips" id="lsPolicy"></div>
       <div class="colhead" style="margin-top:18px">Channel moves</div>
       <div class="tblwrap"><table class="mv"><thead><tr><th>When</th><th>Move</th><th>Why</th><th>Result</th><th>Stutters/min before</th><th>After</th></tr></thead><tbody id="lsMoves"></tbody></table></div>
@@ -621,7 +640,7 @@
 
     <div class="card wide" id="backupCard">
       <h2>Backup &amp; clone</h2>
-      <p class="lede">Save pairings and every setting, all paddle profiles included, to a file. Restore it here after a factory erase, or onto another puck to make a clone that your controllers connect to with <strong>no re-pairing</strong>.</p>
+      <p class="lede">Save pairings, mappings and paddle profiles to a file. RF settings, journal and session data stay on this puck. Restore it here after a factory erase, or onto another puck to make a clone that your controllers connect to with <strong>no re-pairing</strong>.</p>
       <div class="row" style="margin:0;flex-wrap:wrap">
         <button id="backupExport" class="primary">Export to file…</button>
         <button id="backupImport">Import from file…</button>
@@ -1516,6 +1535,7 @@ async function openDevice(d){
     // 0x11, and readLizard()'s blocking transferIn would then hang forever -- wedging the status poll the
     // firmware-update gate depends on. So we never send 0x11 until a status blob proves the puck speaks v16.
     lizardLoaded=false;
+    $("#lsDetail").classList.add("hide");
     opkCaps=0; profData=null; profEt=-1; profBuiltEt=-1; lsData=null; lsSlot=-1; lsHist=[]; lsPrev=null; pollTick=0;
     startPolling();
     // GitHub releases are PUCK firmware; skip the fetch for a dongle (it flashes via the local-file card).
@@ -2011,7 +2031,7 @@ async function exportBackup(){
     const backup=buildBackup(lastP, bp, prof);
     downloadBackup(backup);
     const n=backup.bonds.filter(b=>b.used).length;
-    log("exported backup — "+n+" bonded controller slot(s) + all settings"+(prof?" + all paddle profiles":""));
+    log("exported backup — "+n+" bonded controller slot(s) + settings"+(prof?" + all paddle profiles":""));
     toast("Backup saved");
   } finally { backupBusy=false; }
 }
@@ -2021,7 +2041,7 @@ async function importBackup(file){
   catch(e){ log("import: not valid JSON"); return; }
   if(obj.magic!=="openpuck-backup" || !obj.bonds || !obj.config){ log("import: unrecognized backup file"); return; }
   const bondedN=obj.bonds.filter(b=>b.used).length;
-  if(!confirm("Restore this backup onto the CONNECTED puck (serial "+(dev.serialNumber||"?")+")?\n\nMake sure this is the TARGET puck, not the one you exported from — the panel only talks to the puck you last connected.\n\nThis OVERWRITES its "+bondedN+" controller pairing(s) and ALL settings, then reboots it.\n\nResult: any controller paired to the original puck will connect to this one with no re-pairing.")) return;
+  if(!confirm("Restore this backup onto the CONNECTED puck (serial "+(dev.serialNumber||"?")+")?\n\nMake sure this is the TARGET puck, not the one you exported from — the panel only talks to the puck you last connected.\n\nThis OVERWRITES its "+bondedN+" controller pairing(s) and backed-up settings, then reboots it.\n\nResult: any controller paired to the original puck will connect to this one with no re-pairing.")) return;
   log("importing onto puck "+(dev.serialNumber||"?"));
   backupBusy=true; await waitIdle();
   // Blocking progress modal (same surface the firmware updater uses): covers the page so nothing else can be
@@ -2564,8 +2584,60 @@ function parseStats(f){
   for(let i=0;i<f[109] && 110+i*11+11<=f.length;i++){ const b=110+i*11;
     d.moves.push({age:u16(f,b), from:f[b+2], to:f[b+3], cause:f[b+4]&0x7f, ok:!!(f[b+4]&0x80),
       before:u16(f,b+5), beforeConn:f[b+7], after:u16(f,b+8), afterConn:f[b+10]}); }
+  if(f.length>=252){
+    d.extended=true;
+    const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
+    for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
+    if(f[230]===1 && f[231]<4)
+      d.saved={slot:f[231], ch:f[232], adaptive:!!f[233], seconds:u32(f,234),
+        st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
+  }
   return d;
 }
+function gapText(total,g){
+  const missed=Math.max(0,total-g.hop-g.late-g.stale);
+  return ["Missed replies "+missed, "Stale replies "+g.stale, "Polling pauses "+g.late,
+    "Channel changes "+g.hop, "Long gaps (≥2.5 s) "+g.long].join(" · ");
+}
+function showLinkDetails(d,s){
+  $("#lsDetail").classList.toggle("hide",!d.extended);
+  if(!d.extended) return;
+  $("#lsGaps").textContent=gapText(s.totSt,s.gaps);
+  const button=$("#lsAdaptive"), enabled=!!(d.flags&16);
+  button.classList.toggle("active",enabled);
+  button.setAttribute("aria-checked",String(enabled));
+  button.textContent=enabled?"on":"off";
+  const saved=d.saved;
+  $("#lsSavedInfo").textContent=saved?
+    ["Controller "+(saved.slot+1), fmtMins(saved.seconds)+" connected", "ended on Ch "+saved.ch,
+      "hitch moves "+(saved.adaptive?"on":"off"), "Stutters "+saved.st, "Freezes "+saved.fz,
+      saved.worst?"Longest stutter "+saved.worst+" ms":""].filter(Boolean).join(" · "):
+    "No session saved yet.";
+  $("#lsSavedGaps").textContent=saved?gapText(saved.st,saved.gaps):"";
+  $("#lsCopySession").classList.toggle("hide",!saved);
+}
+$("#lsCopySession").onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText($("#lsSavedInfo").textContent+"\n"+$("#lsSavedGaps").textContent);
+    toast("Session copied");
+  }catch(e){ toast("Select and copy the session text instead",true); }
+};
+$("#lsAdaptive").onclick=async()=>{
+  if(!lsData?.extended || !dev || isDongle || backupBusy || rfBusy || rfBuilderActive) return;
+  const button=$("#lsAdaptive"), wanted=!(lsData.flags&16);
+  button.disabled=true;
+  try{
+    const d=await xchg(async()=>{
+      await send([0x02,102,Number(wanted)]);
+      if(!await readBlob()) return null;
+      await send([0x29]);
+      return parseStats(await readFrame(0xB5,110));
+    });
+    if(d) applyStats(d);
+    if(d?.extended && !!(d.flags&16)===wanted) toast("Channel setting updated");
+    else toast("Could not confirm the setting",true);
+  }finally{ button.disabled=false; }
+};
 // per connected minute; null until there's enough connected time to mean anything
 const perMin=(n,sec)=>sec>=10 ? n*60/sec : null;
 const fmtRate=r=>r==null?"—":(r<10?r.toFixed(1):String(Math.round(r)));
@@ -2617,10 +2689,11 @@ function applyStats(d){
   for(const h of lsHist){ const i=B-1-Math.floor((now-h.t)/10000); if(i>=0&&i<B) bars[i]+=h.n; }
   const mx=Math.max(3,...bars);
   sp.innerHTML=bars.map(n=>'<i class="'+(n===0?"z":n>=5?"hi":"")+'" style="height:'+(n?Math.max(8,Math.round(n*100/mx)):4)+'%" title="'+n+' stutter'+(n===1?"":"s")+'"></i>').join("");
+  showLinkDetails(d,s);
   // policy chips
   const chips=[];
-  chips.push((d.flags&8)?['ok',"Automatic channel moves on"]:['warn',"Automatic channel moves off"]);
-  if(d.flags&8) chips.push((d.flags&1)?['ok',"Stutter-aware moves: watching"]:['',"Stutter-aware moves paused (works with one controller connected)"]);
+  chips.push((d.flags&8)?['ok',"Standard recovery on"]:['warn',"Automatic channel moves off"]);
+  if((d.flags&8) && (!d.extended || (d.flags&16))) chips.push((d.flags&1)?['ok',"Stutter-aware moves: watching"]:['',"Stutter-aware moves paused (works with one controller connected)"]);
   if(d.flags&2) chips.push(['warn',"Weak signal: moving channels won't help, so it stays put"]);
   if(d.flags&4) chips.push(['warn',"Moving channel…"]);
   if(d.futile) chips.push(['warn',"Backing off: last "+d.futile+" move"+(d.futile>1?"s":"")+" didn't help"]);

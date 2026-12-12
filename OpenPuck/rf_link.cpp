@@ -3078,6 +3078,7 @@ static bool rfChannelGroupFreshNeutral(unsigned long now)
 
 static bool rfChannelGroupAuthorizeAll()
 {
+	linkStatsHandoff(g_rfChGroupParticipants);
 	g_rfChHandoffStartedMs = millis();
 	for (uint8_t s = 0; s < NSLOT; s++) {
 		const uint8_t bit = (uint8_t)(1u << s);
@@ -3103,6 +3104,7 @@ static void rfChannelGroupRollback(uint8_t mask)
 	}
 }
 
+static uint8_t g_hitchPending = 0, g_hitchFrom = 0;
 static void rfChannelGroupHandoffTask(unsigned long now)
 {
 	if (!g_rfChGroupActive)
@@ -3113,6 +3115,14 @@ static void rfChannelGroupHandoffTask(unsigned long now)
 	g_rfChHandoffTelemetryLastMs = (uint32_t)now;
 
 	if (g_rfChGroupPhase == RF_GROUP_HOP_PENDING) {
+		// Only an uncommitted, hitch-driven request may expire here.
+		if (g_hitchPending == g_rfChHandoffTarget &&
+		    !g_rfChHandoffManualImmediate &&
+		    (now - g_rfChHandoffStartedMs >= 1000u ||
+		     cfgExtRead(CFG_EXT_HITCH_MOVES) != 1)) {
+			rfChannelGroupAbort();
+			return;
+		}
 		if (g_rfChHandoffManualImmediate) {
 			// The manual cohort is frozen when the request is accepted. A
 			// participant aging out after that point is adjudicated by its E4
@@ -3607,6 +3617,9 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 										2000u) {
 									offFired[g_curSlot] =
 										true;
+									queueSwitchSummary(
+										g_curSlot,
+										g_sessCh);
 									hapticSendShutdown();
 								}
 								if (g_usbMode !=
@@ -4005,7 +4018,6 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 // only runs while exactly one controller is connected; with several, the cohort recovery above decides alone.
 static HitchPolicy g_hitch;
 static bool g_hitchReady = false, g_hitchFeeding = false;
-static uint8_t g_hitchPending = 0, g_hitchFrom = 0;
 static unsigned long g_hitchLastTickMs = 0;
 static uint8_t g_statsCh = 0; // last channel the move log saw (link_stats.h)
 
@@ -4025,7 +4037,8 @@ static int hitchSoleSlot(unsigned long now)
 	return sole;
 }
 
-static void hitchNotePoll(int slot, bool replied, unsigned long now)
+static void hitchNotePoll(int slot, bool replied, bool lossGap,
+			  unsigned long now)
 {
 	const int sole = hitchSoleSlot(now);
 	// a periodic retry of another, absent bond says nothing about the live link
@@ -4043,7 +4056,33 @@ static void hitchNotePoll(int slot, bool replied, unsigned long now)
 	const int8_t rssi = (replied && g_linkRssi[slot]) ?
 				    (int8_t) - (int)g_linkRssi[slot] :
 				    (int8_t)0;
-	g_hitch.notePoll((uint32_t)now, replied, rssi);
+	g_hitch.notePoll(replied, rssi, lossGap);
+}
+
+static uint64_t hitchTargets(unsigned long now)
+{
+	if (cfgExtRead(CFG_EXT_HITCH_MOVES) != 1 ||
+	    rfChannelRecoveryCooldownActive(now))
+		return 0;
+	// Don't block normal recovery with a speculative move waiting for
+	// the player to release the controls. Check again at authorization.
+	const int s = hitchSoleSlot(now);
+	if (s < 0 || !g_rfHopInputNeutralSinceMs[s] ||
+	    now - g_rfHopInputNeutralSinceMs[s] < 500u ||
+	    now - g_rfHopInputLastReportMs[s] >
+		    RF_CHANNEL_HANDOFF_INPUT_REPORT_FRESH_MS)
+		return 0;
+	uint64_t candidates = 0;
+	static_assert(HP_CH_MIN == RF_RECOVERY_CHANNEL_MIN &&
+			      HP_CH_MAX == RF_RECOVERY_CHANNEL_MAX,
+		      "channel mask mismatch");
+	for (uint8_t i = 0; i < RF_CHANNEL_HISTORY_POOL_COUNT; ++i) {
+		const uint8_t ch = g_recoveryChannelPool[i];
+		if (rfChannelHistoryDesignation(i) == RF_CHANNEL_GOOD &&
+		    !rfRecoveryTargetFailed(ch))
+			candidates |= rfRecoveryTargetBit(ch);
+	}
+	return candidates;
 }
 
 static void hitchTask()
@@ -4083,7 +4122,8 @@ static void hitchTask()
 	const bool canAct = idle && !g_hitchPending && g_qos &&
 			    g_hitchFeeding && !rfJournalBuilderActive() &&
 			    !g_ambientSurveyManual && !g_ambientSurveyRunning;
-	const uint8_t t = g_hitch.tick((uint32_t)now, canAct);
+	const uint8_t t = g_hitch.tick((uint32_t)now, canAct,
+				       canAct ? hitchTargets(now) : 0);
 	if (t && canAct && t != g_sessCh) {
 		const uint8_t from = g_sessCh;
 		rfHopTo(t);
@@ -4102,10 +4142,13 @@ static void hitchTask()
 void rfHitchPolicyState(LinkStatsPolicy *out)
 {
 	out->channel = g_sessCh;
-	out->flags = (uint8_t)((g_hitchFeeding ? LSP_JUDGING : 0) |
-			       (g_hitch.weakSignal() ? LSP_WEAK : 0) |
-			       (g_hitchPending ? LSP_PENDING : 0) |
-			       (g_qos ? LSP_AUTO : 0));
+	out->flags =
+		(uint8_t)((g_hitchFeeding ? LSP_JUDGING : 0) |
+			  (g_hitch.weakSignal() ? LSP_WEAK : 0) |
+			  (g_hitchPending ? LSP_PENDING : 0) |
+			  (g_qos ? LSP_AUTO : 0) |
+			  (cfgExtRead(CFG_EXT_HITCH_MOVES) == 1 ? LSP_ADAPTIVE :
+								  0));
 	out->futile = g_hitch.futileHops();
 	const uint32_t r = g_hitch.recentHitches();
 	out->recentHitches = r > 0xFF ? 0xFF : (uint8_t)r;
@@ -4193,6 +4236,8 @@ static void rfConnStep()
 	// Inline poll helper; emits E7 re-assert (every 32 polls, bounded reply window so a
 	// missed F3 doesn't burn the whole slot budget), queues haptics, flushes relay, sends E3 GET.
 	auto doPoll = [&](int k) {
+		const uint32_t seq = g_rfHopInputReportSeq[k];
+		const uint32_t f1 = g_stF1[k];
 		g_slotLastAttemptMs[k] = nowMs;
 		g_curSlot = k;
 		// re-assert awake/version every 32 polls (legacy; real puck never sends E7 -- gated by g_e7announce)
@@ -4226,15 +4271,20 @@ static void rfConnStep()
 			// weak link loses replies, not the session. Skipped for
 			// absent slots and when it would overrun the poll cycle.
 			if (!rx && g_connReplyMs[k] &&
-			    nowMs - g_connReplyMs[k] < 300u &&
+			    millis() - g_connReplyMs[k] < 300u &&
 			    (uint32_t)(micros() - nowUs) + g_rxWin + 700u <
 				    (uint32_t)g_pollUs)
 				rx = rfConnTx(ch, s1, p, 1);
 		}
 		if (rx)
 			g_chF1[0]++;
-		hitchNotePoll(k, rx != 0, nowMs);
-		linkStatsPoll((uint8_t)k, rx != 0, (uint32_t)nowMs);
+		// A relay may carry the fresh input before the final E3.
+		// Sample time after RX: g_connReplyMs can advance during TX.
+		const uint32_t done = millis();
+		const bool fresh = g_rfHopInputReportSeq[k] != seq;
+		const bool replied = g_stF1[k] != f1 || fresh;
+		const bool lossGap = linkStatsPoll(k, replied, fresh, done);
+		hitchNotePoll(k, replied, lossGap, done);
 		g_stPoll[k]++; // one true poll cycle for this slot
 		g_connPoll++;
 	};
