@@ -91,8 +91,12 @@ struct PollHealth {
 
 	void control(uint8_t slot, bool fresh)
 	{
-		if (fresh && slot == recovering)
+		if (fresh && slot == recovering) {
+			// A proves the controller is back. The resumed E3 path
+			// must earn its own retry or a failed engine loops forever.
+			confirmed = false;
 			recovering = none;
+		}
 	}
 
 	uint8_t status(PollMode requested) const

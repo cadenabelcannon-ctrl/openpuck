@@ -172,13 +172,37 @@ static void testRecovery(PollMode mode)
 		h.control(0, true);
 		assert(!h.available());
 		h.control(1, true);
-		assert(h.available() && h.missed == 0);
+		assert(h.available() && h.missed == 0 && !h.confirmed);
 		assert((h.status(mode) & 24) == 0);
+		for (int i = 0; i < 7; ++i)
+			assert(!h.finish(1, false));
 		assert(!h.finish(1, true));
+		assert(h.confirmed && h.available());
 	}
 	h.fallback = true;
 	h.control(1, true);
 	assert(!h.finish(1, true) && !h.available());
+}
+
+static void testMidSessionFailure(PollMode mode)
+{
+	// B or C worked initially, then stopped returning E3 input.
+	// A still delivers fresh input on every cycle.
+	PollHealth h;
+	assert(!h.finish(1, true));
+	unsigned attempts = 0, recoveries = 0;
+	for (unsigned cycle = 0; cycle < 250 * 60; ++cycle) {
+		if (h.available()) {
+			++attempts;
+			if (h.finish(1, false))
+				++recoveries;
+		} else {
+			h.control(1, true);
+		}
+	}
+	assert(recoveries == 1 && attempts == 16);
+	assert(!h.available() && h.fallback);
+	assert((h.status(mode) & 56) == 8);
 }
 
 static void testExposure()
@@ -214,6 +238,8 @@ int main()
 	testPolling();
 	testRecovery(POLL_TURN);
 	testRecovery(POLL_TIMED);
+	testMidSessionFailure(POLL_TURN);
+	testMidSessionFailure(POLL_TIMED);
 	testExposure();
 	const uint64_t only52 = 1ULL << ((52 - HP_CH_MIN) / 2);
 	assert(simulate(-60, only52, false) == 52);

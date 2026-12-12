@@ -2665,7 +2665,7 @@ function showLinkDetails(d,s){
   $("#lsEngineBox").classList.toggle("hide",d.engine==null);
   if(d.engine!=null){
     $("#lsRecoveryNote").textContent=(d.engine&64)?
-      "After eight missed input requests, A takes over. Once B or C has received an input reply, fresh input on A resumes the test. A hardware fault or eight misses before the first reply keeps A on until restart or a mode change.":
+      "After B or C has worked, eight missed input requests switch to A. Fresh input on A resumes the test. In Link2 R2, B or C must get a reply within eight attempts each time it starts or resumes. Otherwise A stays on until restart or a mode change. Hardware faults also trigger this fallback.":
       "After eight cycles without input replies the puck returns to A until restarted or the mode changes.";
     const sel=$("#lsEngine");
     if(!sel.disabled) sel.value=String(d.engine&3);
