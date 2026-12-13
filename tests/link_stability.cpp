@@ -1,7 +1,7 @@
 // c++ -std=c++11 -IOpenPuck tests/link_stability.cpp OpenPuck/{link_stats,hitch_policy}.cpp -o /tmp/link-test && /tmp/link-test
 #include "hitch_policy.h"
 #include "link_stats.h"
-#include "poll_plan.h"
+#include "link3.h"
 #include "rf_link.h"
 #include <assert.h>
 #include <stdio.h>
@@ -101,7 +101,7 @@ static void testTrace()
 	g_linkRssi[0] = 75;
 	linkStatsPoll(0, true, true, 1100, 52);
 	linkStatsTrace(trace, 0);
-	assert(trace[0] == 2 && trace[1] == 1 && trace[6] == 1);
+	assert(trace[0] == 3 && trace[1] == 1 && trace[6] == 1);
 	assert(word(trace + 2) == 100 && word(trace + 4) == 1);
 	assert(trace[8] == 1 && word(trace + 12) == 100);
 	assert(trace[14] == 18 && trace[15] == 62);
@@ -121,7 +121,7 @@ static void testTrace()
 
 static void testPolling()
 {
-	assert(pollMode(255) == POLL_CONTROL && pollMode(3) == POLL_CONTROL);
+	assert(pollMode(255) == POLL_CONTROL && pollMode(3) == POLL_ASYNC);
 	for (unsigned i = 0; i < 256; ++i) {
 		for (unsigned hops = 0; hops < 16; ++hops) {
 			uint8_t pid = i + hops;
@@ -208,7 +208,7 @@ static void testMidSessionFailure(PollMode mode)
 static void testExposure()
 {
 	uint8_t trace[LS_TRACE_LEN];
-	static_assert(LS_TRACE_LEN == 104, "extended trace");
+	static_assert(LS_TRACE_LEN == 136, "extended trace");
 	linkStatsReset(0);
 	linkStatsPoll(0, false, false, 4);
 	linkStatsPoll(0, true, true, 8);
@@ -231,8 +231,120 @@ static void testExposure()
 	assert(!word(trace + 88) && !word(trace + 100));
 }
 
+static void testAsync()
+{
+	assert(pollMode(3) == POLL_ASYNC && pollMode(4) == POLL_CONTROL);
+	Link3Cycle c;
+	for (unsigned pid = 0; pid < 256; pid++) {
+		c.begin(2, 18, pid, 55, 6);
+		const uint8_t tag = c.tag();
+		assert(!c.retry(true, true, true));
+		assert(!c.retry(false, false, true));
+		assert(!c.retry(false, true, false));
+		assert(c.retry(false, true, true));
+		assert(c.tag() == tag && !c.retry(false, true, true));
+		c.stage = Link3Stage::Relay;
+		assert((c.tag() ^ tag) == 4 && !c.retry(false, true, true));
+	}
+
+	using W = Link3Window;
+	for (uint32_t start = 0xfffff000; start; start += 1) {
+		W w = { 0xfffffffd, start, start + 1316 };
+		assert(w.inspect(start - 100, 0xfffffffd, false, false, true,
+				 false) == W::Pending);
+		assert(w.inspect(start + 100, 0xfffffffe, true, true, false,
+				 false) == W::Pending);
+		assert(w.inspect(start + 400, 0xffffffff, true, true, true,
+				 true) == W::Reply);
+		assert(w.inspect(start + 1315, 0, true, true, true, false) ==
+		       W::Pending);
+		assert(w.inspect(start + 1316, 0, true, true, true, false) ==
+		       W::Timeout);
+		assert(w.inspect(start + 1516, 0, true, false, true, false) ==
+		       W::Fault);
+		assert(w.inspect(start, 3, false, false, true, false) ==
+		       W::Fault);
+		assert(w.inspect(start + 6000, 4, true, true, true, true) ==
+		       W::Reply);
+	}
+
+	Link3Pacer usb;
+	PollPlan p;
+	uint32_t tx = p.schedule(0xfffffff0u, PollPlan::asyncLead);
+	unsigned served = 0;
+	for (unsigned i = 0; i < 2300000u; i++) {
+		const uint32_t now = tx + 1800u + i % 1900;
+		assert(p.ready(now, PollPlan::asyncLead));
+		assert(p.schedule(now, PollPlan::asyncLead) == tx + 4000u);
+		// USB can run while the radio is receiving. It must not
+		// reissue a stream report for each service call.
+		served += usb.due(tx + 180u + i % 111);
+		assert(!usb.due(tx + 1000));
+		tx += 4000;
+	}
+	assert(served == 2300000u);
+	assert(usb.due(tx + 120000) && !usb.due(tx + 120005));
+
+	Link3Buttons q;
+	assert(!q.push(7, 0xfffffff0));
+	assert(!q.push(0, 2));
+	assert(q.pop(0, 3) == 7 && q.pop(0, 4003) == 0);
+	assert(!q.push(4, 4100));
+	assert(q.pop(1, 24100) == 1);
+	for (int n = 2; n <= 5; n++)
+		assert(!q.push(n, 25000 + n));
+	assert(q.push(6, 25006));
+	assert(q.pop(6, 26000) == 6 && !q.count);
+
+	PollHealth h;
+	uint32_t ms = 0xffffff00u;
+	for (int n = 0; n < 3; n++) {
+		h.finish(1, true, true, ms);
+		for (int i = 0; i < 8; ++i)
+			assert(h.finish(1, false, true, ms) ==
+			       (i == 7 && n < 2));
+		if (n == 2)
+			break;
+		h.control(1, true);
+		h.control(1, false);
+		h.control(1, true);
+		h.control(1, true);
+		h.control(2, true);
+		assert(!h.available());
+		h.control(1, true);
+		assert(h.available() && !h.confirmed);
+		ms += 200;
+	}
+	assert(h.fallback);
+	PollHealth stable;
+	for (int i = 0; i < 1000; i++) {
+		stable.finish(2, true, true, i * 1500u);
+		for (int j = 0; j < 8; j++)
+			stable.finish(2, false, true, i * 1500u);
+		for (int j = 0; j < 3; j++)
+			stable.control(2, true);
+		assert(stable.available());
+	}
+
+	linkStatsReset(0);
+	linkStatsPoll(1, true, true, 1, 18, POLL_ASYNC);
+	link3Launch(1, 27);
+	link3Queued(1, 89);
+	link3Queued(1, 111);
+	link3Overflow(1);
+	link3Fault(1);
+	uint8_t t[LS_TRACE_LEN];
+	linkStatsTrace(t, 1);
+	assert(t[0] == 3 && word(t + 104) == 1 && word(t + 108) == 1 &&
+	       word(t + 112) == 27);
+	assert(word(t + 116) == 2 && word(t + 120) == 100 &&
+	       word(t + 124) == 111);
+	assert(word(t + 128) == 1 && word(t + 132) == 1);
+}
+
 int main()
 {
+	testAsync();
 	testCounters();
 	testTrace();
 	testPolling();

@@ -602,6 +602,9 @@ static bool webusbSendRfStatus()
 //         latched A bit 3, recovering bit 4, E3 replied bit 5,
 //         recovery supported bit 6. 0xB6 v2 appends four u32 counts
 //         for A, B, C and temporary entries into recovery.
+//         Live bit 7 enables D. Summary v4 uses trace v3 with
+//         D cycles, slips, max slip, samples, mean/max age (us),
+//         button queue overflows and hardware faults (all u32).
 // Little-endian throughout.
 #define WB_PROF_LEN (3u + ET_COUNT + ET_COUNT * PP_COUNT * 4u)
 static uint8_t g_profFrame[2 + WB_PROF_LEN];
@@ -978,6 +981,8 @@ void webusbPoll()
 				g_traceFrame[0] = 0xB6;
 				g_traceFrame[1] = g_lastSession[0] == 2 ?
 							  LS_TRACE_V1_LEN :
+						  g_lastSession[0] == 3 ?
+							  LS_TRACE_V2_LEN :
 							  LS_TRACE_LEN;
 				memcpy(g_traceFrame + 2,
 				       g_lastSession + LS_SNAPSHOT_LEN,
@@ -1430,7 +1435,7 @@ void webusbPoll()
 					persist = false;
 					break;
 				case 103:
-					if (v <= POLL_TIMED) {
+					if (v <= POLL_ASYNC) {
 						cfgExtWrite(CFG_EXT_ENGINE, v);
 						pollEngineReset();
 					}

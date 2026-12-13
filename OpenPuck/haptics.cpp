@@ -484,6 +484,18 @@ void rfConnQueueHapticRelay()
 // rate is 1/N of the per-cycle rate; sustained buzz streams are still 1 packet/cycle/slot.
 bool rfConnFlushRelay(uint8_t ch, uint8_t s1)
 {
+	uint8_t p[RELAY_FRAME_SIZE];
+	const uint8_t len = rfTakeRelay(p, false);
+	if (!len)
+		return false;
+	// Harvest input carried by a relay acknowledgement. 400 us
+	// leaves enough of this cycle for the main E3 poll.
+	rfConnTx(ch, s1, p, len, 400);
+	return true;
+}
+
+uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble)
+{
 	int cur = (g_curSlot >= 0 && g_curSlot < NSLOT) ? g_curSlot : 0;
 	// Snapshot one entry under a short critical section. relayEnqueue() (the producer) runs on the
 	// high-priority usbd task and, when the ring is full, evicts the oldest by advancing g_rqTail itself --
@@ -505,6 +517,17 @@ bool rfConnFlushRelay(uint8_t ch, uint8_t s1)
 		RelayMsg &m = g_rq[cur][g_rqTail[cur]];
 		g_rqTail[cur] = rqNext(g_rqTail[cur]); // consume the slot
 		// rid 0 = entry voided by hapticCancelPendingOn -> skip
+		// Only adjacent amplitude updates may supersede each other.
+		// Never cross a configuration, shutdown or query boundary.
+		if (latestRumble && m.rid == 0x80 && m.isHaptic &&
+		    !m.expectReply && m.len == 9 && m.data[0] == 4 &&
+		    g_rqTail[cur] != g_rqHead[cur]) {
+			const RelayMsg &next = g_rq[cur][g_rqTail[cur]];
+			if (next.rid == m.rid && next.isHaptic &&
+			    !next.expectReply && next.len == 9 &&
+			    next.data[0] == 4)
+				continue;
+		}
 		if (m.rid) {
 			msg = m; // copy out before the producer can reuse the slot
 			have = true;
@@ -527,7 +550,7 @@ bool rfConnFlushRelay(uint8_t ch, uint8_t s1)
 			// value=0. If the caller decides they want an answer, we add the queryTrailer.
 			// Should check later if there's a way to somehow determine which types need the trailer and which ones don't.
 			bool queryTrailer = m.expectReply;
-			uint8_t p[5 + RELAY_MAXP + 3], plen;
+			uint8_t plen;
 			if (!m.isHaptic) {
 				// Non-haptics use type 01
 				p[0] = g_relayOp;
@@ -570,26 +593,10 @@ bool rfConnFlushRelay(uint8_t ch, uint8_t s1)
 				Serial.println();
 				usbTxUnboost();
 			}
-			// slot was already consumed under the critical section above.
-			// s1 carries a PID distinct from the GET poll (caller cycles it) so the controller's ESB
-			// dedup never treats the GET as a retransmit of this relay.
-			//
-			// HARVEST the relay's reply as INPUT. Like any frame we send, the controller auto-ACKs a
-			// relay with its current input in the ACK payload (~90us later, per the RE poll->ACK
-			// capture). The old 80us window closed BEFORE that reply arrived, so every relay's input was
-			// discarded -- and yet HW A/B showed the delivered input rate RISING when haptics relay
-			// (an extra frame/cycle during a trackpad drag), because each frame makes the controller
-			// refresh its ACK payload and the following E3 poll caught the fresher value. Reading the
-			// reply directly turns each relay into a SECOND input sample per cycle: rfConnTx runs the
-			// full F1 decode (seq-dedup guards double-forward), so a drag streaming haptics now collects
-			// ~2x the samples, closing the gap to the real puck. A present reply returns early (~90us);
-			// only a genuine no-reply pays the bounded 400us window, so airtime stays in budget.
-			rfConnTx(
-				ch, s1, p, plen,
-				400); // one relay per poll cycle -- reply harvested as input
+			return plen;
 		}
 	}
-	return have; // true = a relay frame went out this cycle (its reply is harvested as input, above)
+	return 0;
 }
 
 void hapticReinit(uint8_t slot)

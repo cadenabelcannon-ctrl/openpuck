@@ -2,6 +2,7 @@
 #include "rf_journal_layout.h"
 #include "radio.h"
 #include "poll_engine.h"
+#include "mode_switch_pro.h"
 #include "bonds.h"
 #include "config.h"
 #include "triton.h"
@@ -4166,7 +4167,7 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 			  (g_qos ? LSP_AUTO : 0) |
 			  (cfgExtRead(CFG_EXT_HITCH_MOVES) == 1 ? LSP_ADAPTIVE :
 								  0));
-	out->engine = pollEngineStatus();
+	out->engine = pollEngineStatus() | 0x80u;
 	out->futile = g_hitch.futileHops();
 	const uint32_t r = g_hitch.recentHitches();
 	out->recentHitches = r > 0xFF ? 0xFF : (uint8_t)r;
@@ -4188,6 +4189,101 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 #define SLOT_QUIET_MS 2500u
 #define SLOT_QUIET_RETRY_MS 50u
 static unsigned long g_slotLastAttemptMs[NSLOT] = {};
+
+static Link3Cycle cycle3;
+static bool afterAsync;
+
+bool rfAsyncBusy()
+{
+	return cycle3.stage != Link3Stage::Idle;
+}
+
+static void finishCycle(uint8_t k, uint8_t ch, PollMode engine, uint32_t seq,
+			uint32_t f1, bool recovery)
+{
+	const uint32_t done = millis();
+	const bool fresh = g_rfHopInputReportSeq[k] != seq;
+	const bool replied = g_stF1[k] != f1 || fresh;
+	if (engine == POLL_CONTROL)
+		pollEngineControl(k, fresh);
+	const bool lossGap =
+		linkStatsPoll(k, replied, fresh, done, ch, engine, recovery);
+	hitchNotePoll(k, replied, lossGap, done);
+	g_stPoll[k]++;
+	g_connPoll++;
+}
+
+static void closeAsync()
+{
+	finishCycle(cycle3.slot, cycle3.channel, POLL_ASYNC, cycle3.seq,
+		    cycle3.f1, cycle3.recovery);
+	cycle3.stage = Link3Stage::Idle;
+	// Give beacons, flash and channel policy one maintenance pass
+	// even when a late retry already consumed the whole period.
+	afterAsync = true;
+}
+
+static void startAsyncPoll()
+{
+	static const uint8_t e3 = 0xe3;
+	if (!pollAsyncArm(cycle3, &e3, 1)) {
+		link3Fault(cycle3.slot);
+		closeAsync();
+	}
+}
+
+void rfAsyncService()
+{
+	Link3Result r;
+	if (!pollAsyncRead(r))
+		return;
+	auto &c = cycle3;
+	const uint8_t k = c.slot;
+	const bool relay = c.stage == Link3Stage::Relay;
+	if (r.fault)
+		link3Fault(k);
+	if (c.stage == Link3Stage::Poll && !r.fault) {
+		g_lastPollUs = r.launchUs;
+		link3Launch(k, r.slipUs);
+	}
+
+	const uint32_t seq = g_rfHopInputReportSeq[k];
+	const uint32_t before = g_stF1[k];
+	const uint8_t got = rfDecodeReply(k, c.channel, c.opcode,
+					  r.reply != POLL_MISS,
+					  r.reply == POLL_RECEIVED);
+	if (g_rfHopInputReportSeq[k] != seq)
+		switchProCapture(k, r.receivedUs);
+	if (c.opcode == 0xe3)
+		rfLinkQualityNotePoll(k, got != 0);
+	if (relay) {
+		closeAsync();
+		return;
+	}
+	if (c.retry(got, millis() - g_connReplyMs[k] < 300u,
+		    pollEngineRoom(1650u))) {
+		startAsyncPoll();
+		return;
+	}
+	if (got)
+		++g_chF1[0];
+	c.recovery = pollEngineFinish(k, g_stF1[k] != before);
+	if (!g_slotPoweredOff[k] && pollEngineRoom(1050u)) {
+		rfConnQueueHapticRelay();
+		uint8_t payload[RELAY_FRAME_SIZE];
+		const uint8_t len = rfTakeRelay(payload, true);
+		if (len) {
+			c.opcode = payload[0];
+			c.stage = Link3Stage::Relay;
+			if (pollAsyncArm(c, payload, len)) {
+				++g_stRelay[k];
+				return;
+			}
+			link3Fault(k);
+		}
+	}
+	closeAsync();
+}
 
 // Drive the connected-mode sequence. The cycle gate fires once per g_pollUs (250 Hz); each fire
 // polls EVERY warm slot back-to-back so all bonded controllers run at full rate regardless of count.
@@ -4261,7 +4357,7 @@ static void rfConnStep()
 		lastCycleUs = nowUs;
 	}
 	g_lastPollUs += g_pollUs;
-	if (engine == POLL_TIMED ||
+	if (engine == POLL_TIMED || engine == POLL_ASYNC ||
 	    (uint32_t)(nowUs - g_lastPollUs) >= (uint32_t)g_pollUs)
 		g_lastPollUs = nowUs; // catch-up reset when a cycle overran
 
@@ -4274,6 +4370,11 @@ static void rfConnStep()
 		const uint32_t f1 = g_stF1[k];
 		g_slotLastAttemptMs[k] = nowMs;
 		g_curSlot = k;
+		if (engine == POLL_ASYNC) {
+			cycle3.begin(k, ch, g_pollPid[k]++, seq, f1);
+			startAsyncPoll();
+			return;
+		}
 		// re-assert awake/version every 32 polls (legacy; real puck never sends E7 -- gated by g_e7announce)
 		if (g_e7announce && (g_connPoll & 0x1F) == 0) {
 			uint8_t pa[3] = { 0xE7, 0x00, g_e7b };
@@ -4329,17 +4430,7 @@ static void rfConnStep()
 		}
 		if (rx)
 			g_chF1[0]++;
-		// Sample time after RX: g_connReplyMs can advance during TX.
-		const uint32_t done = millis();
-		const bool fresh = g_rfHopInputReportSeq[k] != seq;
-		const bool replied = g_stF1[k] != f1 || fresh;
-		if (engine == POLL_CONTROL)
-			pollEngineControl(k, fresh);
-		const bool lossGap = linkStatsPoll(k, replied, fresh, done, ch,
-						   engine, recovery);
-		hitchNotePoll(k, replied, lossGap, done);
-		g_stPoll[k]++; // one true poll cycle for this slot
-		g_connPoll++;
+		finishCycle(k, ch, engine, seq, f1, recovery);
 	};
 
 	bool linkUp = anySlotLinkUp();
@@ -4403,9 +4494,11 @@ void rfLinkTask()
 	// Poll before beacons: the cycle gate must fire as close to its
 	// 4 ms deadline as possible; beacon TX (up to 3.6 ms for 4 slots)
 	// runs after so it never delays the current poll.
-	if (g_connOn && millis() - g_connCooldown > 2500) {
+	if (!afterAsync && g_connOn && millis() - g_connCooldown > 2500)
 		rfConnStep();
-	} // connected-mode: poll controller, read input
+	if (rfAsyncBusy())
+		return;
+	afterAsync = false;
 
 	// Host-frame beacon: sent continuously, INCLUDING while connected. The controller uses the periodic E1 (the
 	// real puck's per-hop-cycle announce) to stay synced and keep answering polls at full rate; suppressing it

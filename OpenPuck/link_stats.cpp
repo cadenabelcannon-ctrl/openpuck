@@ -12,7 +12,9 @@ struct Gap {
 
 struct LsSlot {
 	Gap trace[8];
-	uint32_t cycles[3], recoveries;
+	uint32_t cycles[4], recoveries;
+	uint32_t slips, slipMax, queued, ageMax, overflow, faults;
+	uint64_t ages;
 	uint32_t lastUsb;
 	uint16_t usbWorst, usbFreezes;
 	uint8_t head, count, lastChannel, lastRssi;
@@ -53,6 +55,34 @@ static bool s_started = false;
 static uint8_t s_gStut[LS_WINDOW_S], s_gConn[LS_WINDOW_S];
 static LsMove s_log[LS_LOG_MAX];
 static uint8_t s_logN = 0, s_logHead = 0; // s_logHead = next write index
+
+void link3Fault(uint8_t slot)
+{
+	++s_slot[slot].faults;
+}
+
+void link3Overflow(uint8_t slot)
+{
+	++s_slot[slot].overflow;
+}
+
+void link3Launch(uint8_t slot, uint32_t slip)
+{
+	LsSlot &s = s_slot[slot];
+	if (slip)
+		++s.slips;
+	if (slip > s.slipMax)
+		s.slipMax = slip;
+}
+
+void link3Queued(uint8_t slot, uint32_t age)
+{
+	LsSlot &s = s_slot[slot];
+	++s.queued;
+	s.ages += age;
+	if (age > s.ageMax)
+		s.ageMax = age;
+}
 
 static uint16_t sat16(uint32_t v)
 {
@@ -288,7 +318,7 @@ void linkStatsTrace(uint8_t *out, uint8_t slot)
 {
 	const LsSlot &s = s_slot[slot];
 	memset(out, 0, LS_TRACE_LEN);
-	out[0] = 2;
+	out[0] = 3;
 	out[1] = s.count;
 	put16(out + 2, s.usbWorst);
 	put16(out + 4, s.usbFreezes);
@@ -304,9 +334,18 @@ void linkStatsTrace(uint8_t *out, uint8_t slot)
 		*q++ = g.repeats;
 	}
 	q = out + LS_TRACE_V1_LEN;
-	for (uint32_t n : s.cycles)
-		q = put32(q, n);
-	put32(q, s.recoveries);
+	// Preserve the A/B/C and recovery offsets for Link2 readers.
+	for (unsigned i = 0; i < 3; ++i)
+		q = put32(q, s.cycles[i]);
+	q = put32(q, s.recoveries);
+	q = put32(q, s.cycles[POLL_ASYNC]);
+	q = put32(q, s.slips);
+	q = put32(q, s.slipMax);
+	q = put32(q, s.queued);
+	q = put32(q, s.queued ? s.ages / s.queued : 0);
+	q = put32(q, s.ageMax);
+	q = put32(q, s.overflow);
+	put32(q, s.faults);
 }
 
 static uint8_t *putGaps(uint8_t *q, const LsSlot &s)

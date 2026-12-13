@@ -165,7 +165,7 @@ void queueSwitchSummary(uint8_t slot, uint8_t channel)
 	linkStatsSnapshot(pendingSession, slot, channel,
 			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
 	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
-	pendingSession[0] = 3;
+	pendingSession[0] = 4;
 	pendingSession[3] |= pollEngineStatus() << 1;
 	shutdownMs = millis();
 	sessionPending = true;
@@ -199,8 +199,11 @@ void cfgSaveTask()
 		saveSwitchSummary();
 	if (!s_savePending)
 		return;
+	// In D a busy session must not force a deferred page erase
+	// simply because the ten-minute deadline elapsed.
 	if (!inputIdleQuiet() &&
-	    millis() - s_savePendingSinceMs < CFG_SAVE_MAX_DEFER_MS)
+	    (pollAsyncSelected() ||
+	     millis() - s_savePendingSinceMs < CFG_SAVE_MAX_DEFER_MS))
 		return;
 	saveCfg();
 }
@@ -253,7 +256,9 @@ void loadCfg()
 		if (!((n == LS_SNAPSHOT_LEN && g_lastSession[0] == 1) ||
 		      (n == LS_SNAPSHOT_LEN + LS_TRACE_V1_LEN &&
 		       g_lastSession[0] == 2) ||
-		      (n == LS_RECORD_LEN && g_lastSession[0] == 3)))
+		      (n == LS_SNAPSHOT_LEN + LS_TRACE_V2_LEN &&
+		       g_lastSession[0] == 3) ||
+		      (n == LS_RECORD_LEN && g_lastSession[0] == 4)))
 			g_lastSession[0] = 0;
 		summary.close();
 	}

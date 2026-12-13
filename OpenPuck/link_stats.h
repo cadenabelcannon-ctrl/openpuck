@@ -30,7 +30,12 @@ void linkStatsHandoff(uint8_t mask);
 
 #define LS_SNAPSHOT_LEN 22u
 #define LS_TRACE_V1_LEN (8u + 8u * 10u)
-#define LS_TRACE_LEN (LS_TRACE_V1_LEN + 4u * 4u)
+#define LS_TRACE_V2_LEN (LS_TRACE_V1_LEN + 4u * 4u)
+#define LS_TRACE_LEN (LS_TRACE_V2_LEN + 8u * 4u)
+void link3Fault(uint8_t slot);
+void link3Launch(uint8_t slot, uint32_t slip);
+void link3Queued(uint8_t slot, uint32_t age);
+void link3Overflow(uint8_t slot);
 #define LS_RECORD_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
 extern uint8_t g_lastSession[LS_RECORD_LEN];
 void linkStatsTrace(uint8_t *out, uint8_t slot);

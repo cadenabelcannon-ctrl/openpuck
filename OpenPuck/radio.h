@@ -68,3 +68,4 @@ uint8_t rfBitrev8(uint8_t x);
 void rfSetAddr(const uint8_t b4[4], uint8_t prefix);
 // Program MODE/FREQUENCY/PCNF/CRC/whitening from the tunables above onto channel ch (radio left disabled).
 void rfConfig(uint8_t ch);
+void rfConfigIdle(uint8_t ch);

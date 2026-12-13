@@ -523,11 +523,16 @@
               <option value="0">A · PID fix only</option>
               <option value="1">B · Hardware turnaround</option>
               <option value="2">C · Timed polling</option>
+              <option value="3" id="lsLink3" disabled hidden>D · Link3 asynchronous</option>
             </select>
           </div>
           <div class="chips" id="lsSetup" aria-label="Switch test setup"></div>
           <p class="note" id="lsEngineState"></p>
-          <p class="note">All three use the packet ID fix. B lets the radio start listening automatically. C adds a 4 ms timer and sends input requests before rumble. B and C require a single bond and an established Switch Pro link. <span id="lsRecoveryNote"></span></p>
+          <div id="lsDInfo" class="hide" style="border-left:3px solid var(--acc);padding-left:14px;margin:12px 0">
+            <strong>D · Link3 experiment</strong>
+            <p class="note" style="margin:5px 0">The radio listens while the puck services USB reports. D keeps the latest motion sample and queues up to four button changes. Compare with C under the same conditions.</p>
+          </div>
+          <p class="note">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B, C and D need a single bond and an established Switch Pro link. <span id="lsRecoveryNote"></span></p>
         </div>
         <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
         <div id="lsSession">
@@ -542,7 +547,7 @@
         <p id="lsImportStatus" class="note" role="status"></p>
         <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This replaces the saved totals since boot or reset for the controller that requested shutdown.</p>
         <details class="more"><summary>How to read the counts</summary>
-          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Link3 measures the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
         </details>
       </section>
       <div class="chips" id="lsPolicy"></div>
@@ -2607,13 +2612,13 @@ function parseStats(f){
     const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
     for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
     if(f.length>=253) d.engine=f[252];
-    if((f[230]===1 || ((f[230]===2 || f[230]===3) && d.engine!=null)) && f[231]<4)
+    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4) && d.engine!=null)) && f[231]<4)
       d.saved={slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
         st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
   }
   return d;
 }
-const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed polling"];
+const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed polling","D · Link3 asynchronous"];
 function engineText(e){
   if(e==null) return "Earlier firmware";
   const name=engineNames[e&3]||"Unknown mode";
@@ -2624,18 +2629,24 @@ function engineText(e){
   return name+((e&4)?" · ran":" · has not run");
 }
 function traceText(f){
-  if(!f || !((f.length===88 && f[0]===1) || (f.length===104 && f[0]===2)) || f[1]>8) return "Session detail unavailable.";
+  if(!f || !((f.length===88 && f[0]===1) || (f.length===104 && f[0]===2) || (f.length===136 && f[0]===3)) || f[1]>8) return "Session detail unavailable.";
   const ms=n=>n+(n===65535?"+":"")+" ms";
   const count=n=>n===255?"255+":String(n);
   const lines=[f[6]?"USB report queue · longest interval "+ms(u16(f,2))+" · "+u16(f,4)+" gaps ≥100 ms":"No Switch reports observed."];
-  if(f[0]===2){
-    const cycles=[88,92,96].map(i=>u32(f,i)), total=cycles.reduce((a,b)=>a+b,0);
+  if(f[0]>=2){
+    const cycles=(f[0]===3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i)), total=cycles.reduce((a,b)=>a+b,0);
     const shares=cycles.map((n,i)=>{
       const pct=100*n/total;
       const share=!n?"0":n===total?"100":pct<0.1?"<0.1":pct>99.9?">99.9":pct.toFixed(1);
-      return "ABC"[i]+" "+share+"% ("+n+")";
+      return "ABCD"[i]+" "+share+"% ("+n+")";
     });
     lines.unshift(total?"Poll cycles · "+shares.join(" · ")+"\nTemporary recoveries · "+u32(f,100):"No poll counts recorded.");
+  }
+  if(f[0]===3 && (u32(f,104)||u32(f,132))){
+    const n=u32(f,116);
+    lines.push("Link3 · "+u32(f,108)+" late starts · worst slip "+u32(f,112)+" µs · "+u32(f,132)+" hardware faults");
+    lines.push((n?"Newest RF sample to USB queue · "+u32(f,120)+" µs mean · "+u32(f,124)+" µs max · "+n+" samples":"No Link3 USB samples")+
+      " · "+u32(f,128)+" button queue overflows");
   }
   if(f[1]) lines.push("Recent input gaps ≥100 ms, newest first");
   for(let i=0;i<f[1];i++){
@@ -2652,8 +2663,8 @@ async function readLinkStats(){
     await send([0x2B]);
     const f=await readFrame(0xB6,88);
     d.saved.trace=traceText(f);
-    if(f?.length===104 && f[0]===2 && f[1]<=8){
-      d.saved.cycles=[88,92,96].map(i=>u32(f,i));
+    if(((f?.length===104 && f[0]===2) || (f?.length===136 && f[0]===3)) && f[1]<=8){
+      d.saved.cycles=(f[0]===3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i));
       d.saved.recoveries=u32(f,100);
       d.saved.usbMax=f[6]?u16(f,2):null;
     }
@@ -2675,7 +2686,12 @@ function showLinkDetails(d,s){
   button.textContent=enabled?"on":"off";
   $("#lsEngineBox").classList.toggle("hide",d.engine==null);
   if(d.engine!=null){
-    $("#lsRecoveryNote").textContent=(d.engine&64)?
+    const supportsD=!!(d.engine&128);
+    $("#lsLink3").disabled=$("#lsLink3").hidden=!supportsD;
+    $("#lsDInfo").classList.toggle("hide",!supportsD);
+    $("#lsRecoveryNote").textContent=(d.engine&3)===3?
+      "After eight misses on a working link, D resumes after three consecutive fresh reports on A. A stays on after a failed start, a hardware fault, or three such dropouts within one second. Restart or change modes to retry.":
+      (d.engine&64)?
       "After B or C has worked, eight missed input requests switch to A. Fresh input on A resumes the test. In Link2 R2, B or C must get a reply within eight attempts each time it starts or resumes. Otherwise A stays on until restart or a mode change. Hardware faults also trigger this fallback.":
       "After eight cycles without input replies the puck returns to A until restarted or the mode changes.";
     const sel=$("#lsEngine");
@@ -2844,12 +2860,12 @@ $("#lsImport").onclick=()=>{
   if(runs.some(r=>r.key===key)) return;
   if(runs.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
   const mode=s.engine&3, total=s.cycles.reduce((sum,n)=>sum+n,0);
-  const label="Switch "+("ABC"[mode]||"?")+" · end Ch "+s.ch+
+  const label="Switch "+("ABCD"[mode]||"?")+" · end Ch "+s.ch+
     (s.engine&8?" · fallback":s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
   const pct=total?100*s.cycles[mode]/total:0;
   const share=pct>99.99 && pct<100?">99.99":pct>0 && pct<0.01?"<0.01":pct.toFixed(2);
   runs.unshift({key,label,t:Date.now(),conn:s.seconds,st:s.st,fz:s.fz,worst:s.worst,
-    long:s.gaps.long,share:total?("ABC"[mode]+" "+share+"%"):"—",
+    long:s.gaps.long,share:total?("ABCD"[mode]+" "+share+"%"):"—",
     recoveries:s.recoveries,usbMax:s.usbMax,details:$("#lsSession").innerText.trim()});
   if(storeRuns(runs)){ renderRuns(); toast("Switch session added to Compare runs"); }
 };

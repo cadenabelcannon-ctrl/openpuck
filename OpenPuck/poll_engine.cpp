@@ -1,9 +1,10 @@
-// E3 exchange for a single connected Switch Pro controller. Keep the
-// synchronous radio ownership boundary used by beacons and E4 handoffs.
-// No flash, USB calls, interrupt handlers or RTOS work in the turnaround.
+// E3 exchanges for one connected Switch Pro controller. B and C
+// finish synchronously. D returns control to the USB scheduler while
+// the timer, PPI and radio own one transaction at a time.
 #include "poll_engine.h"
 #include "config.h"
 #include "radio.h"
+#include <string.h>
 
 namespace
 {
@@ -15,6 +16,7 @@ PollPlan plan;
 PollHealth health;
 PollMode active;
 bool clockStarted;
+uint32_t lastAsyncMs;
 
 uint32_t ticks()
 {
@@ -22,15 +24,16 @@ uint32_t ticks()
 	return NRF_TIMER1->CC[1];
 }
 
-bool resourcesFree(bool timed)
+bool resourcesFree(bool timed, bool async = false)
 {
-	const uint32_t mask = turnBit | (timed ? launchBit : 0);
+	const uint32_t mask = turnBit | (timed ? launchBit : 0) |
+			      (async ? (3u << 10) : 0);
 	if ((NRF_PPI->CHEN & mask) || NRF_PPI->CHG[group])
 		return false;
 	for (unsigned i = 0; i < 6; ++i)
 		if (NRF_PPI->CHG[i] & mask)
 			return false;
-	for (unsigned i = turn; i <= (timed ? launch : turn); ++i)
+	for (unsigned i = turn; i <= (async ? 11u : timed ? launch : turn); ++i)
 		if (NRF_PPI->CH[i].EEP || NRF_PPI->CH[i].TEP ||
 		    NRF_PPI->FORK[i].TEP)
 			return false;
@@ -52,12 +55,16 @@ bool startClock()
 	return true;
 }
 
-void release(bool timed)
+void release(bool timed, bool async = false)
 {
-	NRF_PPI->CHENCLR = turnBit | (timed ? launchBit : 0);
+	NRF_PPI->CHENCLR = turnBit | (timed ? launchBit : 0) |
+			   (async ? (3u << 10) : 0);
 	__DSB();
 	NRF_PPI->CHG[group] = 0;
-	for (unsigned i = turn; i <= (timed ? launch : turn); ++i) {
+	for (unsigned i = turn; i <= (async ? 11u :
+				      timed ? launch :
+					      turn);
+	     ++i) {
 		NRF_PPI->CH[i].EEP = 0;
 		NRF_PPI->CH[i].TEP = 0;
 		NRF_PPI->FORK[i].TEP = 0;
@@ -75,7 +82,7 @@ void release(bool timed)
 	}
 	NRF_RADIO->EVENTS_DISABLED = 0;
 	NRF_RADIO->EVENTS_END = 0;
-	NRF_RADIO->PACKETPTR = (uint32_t)rfrx;
+	NRF_RADIO->PACKETPTR = (uintptr_t)rfrx;
 }
 }
 
@@ -95,11 +102,11 @@ PollMode pollEngineSelect(bool eligible)
 {
 	const PollMode selected = pollMode(cfgExtRead(CFG_EXT_ENGINE));
 	active = eligible && health.available() ? selected : POLL_CONTROL;
-	if (active == POLL_TIMED && !startClock()) {
+	if ((active == POLL_TIMED || active == POLL_ASYNC) && !startClock()) {
 		health.fallback = true;
 		active = POLL_CONTROL;
 	}
-	if (active != POLL_TIMED)
+	if (active != POLL_TIMED && active != POLL_ASYNC)
 		plan.valid = false;
 	if (!eligible)
 		health.missed = 0;
@@ -108,13 +115,15 @@ PollMode pollEngineSelect(bool eligible)
 
 bool pollEngineDue(uint32_t elapsedUs)
 {
-	if (active != POLL_TIMED || !plan.valid)
+	if ((active != POLL_TIMED && active != POLL_ASYNC) || !plan.valid)
 		return elapsedUs >= g_pollUs;
 	// If the hardware clock stalls, the independent loop clock
 	// must still allow ordinary polls to resume.
-	if (elapsedUs > 2u * PollPlan::period)
+	if (active == POLL_ASYNC ? millis() - lastAsyncMs > 8u :
+				   elapsedUs > 2u * PollPlan::period)
 		plan.valid = false;
-	return plan.ready(ticks());
+	return plan.ready(ticks(), active == POLL_ASYNC ? PollPlan::asyncLead :
+							  PollPlan::lead);
 }
 
 bool pollEngineRoom(uint32_t budgetUs)
@@ -124,7 +133,7 @@ bool pollEngineRoom(uint32_t budgetUs)
 
 bool pollEngineFinish(uint8_t slot, bool replied)
 {
-	return health.finish(slot, replied);
+	return health.finish(slot, replied, active == POLL_ASYNC, millis());
 }
 
 void pollEngineControl(uint8_t slot, bool fresh)
@@ -146,7 +155,7 @@ PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
 	rfrx[0] = 1;
 	rfrx[1] = s1;
 	rfrx[2] = 0xE3;
-	NRF_RADIO->PACKETPTR = (uint32_t)rfrx;
+	NRF_RADIO->PACKETPTR = (uintptr_t)rfrx;
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk |
 			    RADIO_SHORTS_END_DISABLE_Msk |
 			    RADIO_SHORTS_ADDRESS_RSSISTART_Msk |
@@ -159,16 +168,16 @@ PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
 	// Turn exactly once. A persistent DISABLED_RXEN shortcut could
 	// start a second RX and overwrite the first packet during a USB IRQ.
 	NRF_PPI->CHG[group] = turnBit;
-	NRF_PPI->CH[turn].EEP = (uint32_t)&NRF_RADIO->EVENTS_DISABLED;
-	NRF_PPI->CH[turn].TEP = (uint32_t)&NRF_RADIO->TASKS_RXEN;
-	NRF_PPI->FORK[turn].TEP = (uint32_t)&NRF_PPI->TASKS_CHG[group].DIS;
+	NRF_PPI->CH[turn].EEP = (uintptr_t)&NRF_RADIO->EVENTS_DISABLED;
+	NRF_PPI->CH[turn].TEP = (uintptr_t)&NRF_RADIO->TASKS_RXEN;
+	NRF_PPI->FORK[turn].TEP = (uintptr_t)&NRF_PPI->TASKS_CHG[group].DIS;
 	__DMB();
 	NRF_PPI->CHENSET = turnBit;
 	const uint32_t armed = micros();
 	if (timed) {
 		NRF_PPI->CH[launch].EEP =
-			(uint32_t)&NRF_TIMER1->EVENTS_COMPARE[0];
-		NRF_PPI->CH[launch].TEP = (uint32_t)&NRF_RADIO->TASKS_TXEN;
+			(uintptr_t)&NRF_TIMER1->EVENTS_COMPARE[0];
+		NRF_PPI->CH[launch].TEP = (uintptr_t)&NRF_RADIO->TASKS_TXEN;
 		// Protect only the compare programming against preemption.
 		const uint32_t mask = __get_PRIMASK();
 		__disable_irq();
@@ -199,4 +208,126 @@ PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
 	if (NRF_RADIO->EVENTS_CRCOK)
 		return POLL_RECEIVED;
 	return NRF_RADIO->EVENTS_CRCERROR ? POLL_BAD_CRC : POLL_MISS;
+}
+
+namespace
+{
+Link3Window window3;
+uint32_t slip3;
+bool armed3;
+
+void wire3(unsigned channel, volatile uint32_t *event, volatile uint32_t *task)
+{
+	NRF_PPI->CH[channel].EEP = (uintptr_t)event;
+	NRF_PPI->CH[channel].TEP = (uintptr_t)task;
+}
+}
+
+// Adafruit micros() can be DWT->CYCCNT / 64 and wrap after
+// 2^26 us. Keep absolute USB deadlines and RF samples in TIMER1.
+uint32_t pollAsyncClock()
+{
+	return ticks();
+}
+
+bool pollAsyncSelected()
+{
+	return active == POLL_ASYNC;
+}
+
+bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
+{
+	if (armed3 || !pollAsyncSelected() || health.fallback || !len ||
+	    len > 96 || NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled ||
+	    !resourcesFree(true, true)) {
+		health.fallback = true;
+		return false;
+	}
+	rfConfigIdle(c.channel);
+	rfSetAddr(g_sessBase[c.slot], g_sessPrefix[c.slot]);
+	rfrx[0] = len;
+	rfrx[1] = c.tag();
+	memcpy(rfrx + 2, data, len);
+	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk |
+			    RADIO_SHORTS_END_DISABLE_Msk |
+			    RADIO_SHORTS_ADDRESS_RSSISTART_Msk |
+			    RADIO_SHORTS_DISABLED_RSSISTOP_Msk;
+	NRF_RADIO->EVENTS_CRCOK = 0;
+	NRF_RADIO->EVENTS_CRCERROR = 0;
+	NRF_RADIO->EVENTS_DISABLED = 0;
+	NRF_RADIO->EVENTS_END = 0;
+
+	// The first DISABLED starts RX and disconnects itself. END
+	// captures TX then RX time. CC2 closes a silent RX even if the
+	// USB task is preempted. No timer or radio IRQ touches the stack.
+	NRF_PPI->CHG[group] = turnBit;
+	wire3(turn, &NRF_RADIO->EVENTS_DISABLED, &NRF_RADIO->TASKS_RXEN);
+	NRF_PPI->FORK[turn].TEP = (uintptr_t)&NRF_PPI->TASKS_CHG[group].DIS;
+	wire3(launch, &NRF_TIMER1->EVENTS_COMPARE[0], &NRF_RADIO->TASKS_TXEN);
+	wire3(10, &NRF_TIMER1->EVENTS_COMPARE[2], &NRF_RADIO->TASKS_DISABLE);
+	wire3(11, &NRF_RADIO->EVENTS_END, &NRF_TIMER1->TASKS_CAPTURE[3]);
+
+	// Fast ramp, framing and 4 us per byte on the fixed 2 Mbit PHY.
+	const uint32_t span =
+		112u + 4u * len + (c.stage == Link3Stage::Relay ? 400u : 1200u);
+	const bool main = c.stage == Link3Stage::Poll;
+	window3.armedMs = millis();
+	if (main)
+		lastAsyncMs = window3.armedMs;
+	const uint32_t mask = __get_PRIMASK();
+	__disable_irq();
+	const uint32_t now = ticks();
+	const uint32_t target = plan.next;
+	const bool tracked = plan.valid;
+	window3.launch = main ? plan.schedule(now, PollPlan::asyncLead) :
+				now + PollPlan::guard;
+	window3.deadline = window3.launch + span;
+	NRF_TIMER1->CC[0] = window3.launch;
+	NRF_TIMER1->CC[2] = window3.deadline;
+	NRF_TIMER1->EVENTS_COMPARE[0] = 0;
+	NRF_TIMER1->EVENTS_COMPARE[2] = 0;
+	__DMB();
+	NRF_PPI->CHENSET = turnBit | launchBit | (3u << 10);
+	__DSB();
+	__set_PRIMASK(mask);
+	slip3 = main && tracked ? window3.launch - target : 0;
+	armed3 = true;
+	return true;
+}
+
+bool pollAsyncRead(Link3Result &result)
+{
+	if (!armed3)
+		return false;
+	// Sample deadlines first. An interrupt between event reads and
+	// the clock could otherwise turn an old snapshot into a fault.
+	const uint32_t now = ticks();
+	const uint32_t wall = millis();
+	const bool launched = NRF_TIMER1->EVENTS_COMPARE[0];
+	const bool turned = NRF_RADIO->EVENTS_DISABLED &&
+			    !(NRF_PPI->CHEN & turnBit);
+	const bool idle = NRF_RADIO->STATE == RADIO_STATE_STATE_Disabled;
+	const bool ok = NRF_RADIO->EVENTS_CRCOK;
+	const bool bad = NRF_RADIO->EVENTS_CRCERROR;
+	const auto state =
+		window3.inspect(now, wall, launched, turned, idle, ok || bad);
+	if (state == Link3Window::Pending)
+		return false;
+
+	const uint32_t end = NRF_TIMER1->CC[3];
+	// A timer timeout can disable a still-ramping TX. A TX END is
+	// required before classifying a missing reply as ordinary RF loss.
+	if (state == Link3Window::Fault || !NRF_RADIO->EVENTS_END)
+		health.fallback = true;
+	release(true, true);
+	__DMB();
+	armed3 = false;
+	result.fault = health.fallback;
+	result.slipUs = slip3;
+	result.launchUs = micros() - (ticks() - window3.launch);
+	result.receivedUs = end;
+	result.reply = state != Link3Window::Reply || result.fault ? POLL_MISS :
+		       ok ? POLL_RECEIVED :
+			    POLL_BAD_CRC;
+	return true;
 }
