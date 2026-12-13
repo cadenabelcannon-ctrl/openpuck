@@ -1,4 +1,6 @@
+#include "poll_engine.h"
 #include "config.h"
+#include "link_stats.h"
 #include "rf_link.h" // g_rxWin (poll RX window persisted here)
 #include "haptics.h" // g_hapticBlockOn, g_hapticBlockMs
 #include "paddle_profiles.h" // paddleProfilesSaveIfDirty()
@@ -148,8 +150,53 @@ void requestCfgSave()
 	}
 }
 
+// Keep diagnostics out of cfg.bin: a failed write must not risk settings.
+// Steam+Y queues a single snapshot. Never touch flash from the poll path.
+static const char sessionFile[] = "/switch.bin";
+static const char sessionTmp[] = "/switch.tmp";
+static uint8_t pendingSession[LS_RECORD_LEN];
+static uint32_t shutdownMs;
+static bool sessionPending;
+
+void queueSwitchSummary(uint8_t slot, uint8_t channel)
+{
+	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
+		return;
+	linkStatsSnapshot(pendingSession, slot, channel,
+			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
+	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
+	pendingSession[0] = 3;
+	pendingSession[3] |= pollEngineStatus() << 1;
+	shutdownMs = millis();
+	sessionPending = true;
+}
+
+static void saveSwitchSummary()
+{
+	const uint32_t age = millis() - shutdownMs;
+	if (age >= 5000u) {
+		sessionPending = false;
+		return;
+	}
+	if (age < 1000u || anySlotLinkUp() || !inputIdleQuiet())
+		return;
+	sessionPending = false;
+	InternalFS.remove(sessionTmp);
+	File f(InternalFS);
+	if (!f.open(sessionTmp, FILE_O_WRITE))
+		return;
+	const size_t n = f.write(pendingSession, LS_RECORD_LEN);
+	f.close();
+	if (n == LS_RECORD_LEN && InternalFS.rename(sessionTmp, sessionFile))
+		memcpy(g_lastSession, pendingSession, LS_RECORD_LEN);
+	else
+		InternalFS.remove(sessionTmp);
+}
+
 void cfgSaveTask()
 {
+	if (sessionPending)
+		saveSwitchSummary();
 	if (!s_savePending)
 		return;
 	if (!inputIdleQuiet() &&
@@ -200,6 +247,16 @@ void saveCfg()
 
 void loadCfg()
 {
+	File summary(InternalFS);
+	if (summary.open(sessionFile, FILE_O_READ)) {
+		const int n = summary.read(g_lastSession, LS_RECORD_LEN);
+		if (!((n == LS_SNAPSHOT_LEN && g_lastSession[0] == 1) ||
+		      (n == LS_SNAPSHOT_LEN + LS_TRACE_V1_LEN &&
+		       g_lastSession[0] == 2) ||
+		      (n == LS_RECORD_LEN && g_lastSession[0] == 3)))
+			g_lastSession[0] = 0;
+		summary.close();
+	}
 	Cfg c;
 	memset(g_cfgExt, 0xFF, sizeof g_cfgExt);
 	// 0xFF prefill: bytes a SHORT (pre-tail) cfg.bin never wrote stay 0xFF, which is not a valid mode/flag, so
