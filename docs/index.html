@@ -489,7 +489,7 @@
 
     <div class="card wide hide" id="qualityCard">
       <h2>Connection quality</h2>
-      <p class="lede">How smooth the controller feels, in numbers. A <strong>stutter</strong> is 40 ms or more without fresh input (a few frozen frames); a <strong>freeze</strong> is 100 ms or more. Only connected time counts, so runs compare fairly.</p>
+      <p class="lede">These live counters cover the current boot. A <strong>stutter</strong> is 40 ms or more without fresh input (a few frozen frames); a <strong>freeze</strong> is 100 ms or more. Only connected time counts, so runs compare fairly.</p>
       <div class="slot-tabs" id="lsSlotTabs" style="display:none"></div>
       <div class="statgrid">
         <div class="stat"><div class="k">Stutters / min</div><div class="v" id="lsRate">—</div><div class="s">last minute</div></div>
@@ -525,6 +525,7 @@
               <option value="2">C · Timed polling</option>
             </select>
           </div>
+          <div class="chips" id="lsSetup" aria-label="Switch test setup"></div>
           <p class="note" id="lsEngineState"></p>
           <p class="note">All three use the packet ID fix. B lets the radio start listening automatically. C adds a 4 ms timer and sends input requests before rumble. B and C require a single bond and an established Switch Pro link. <span id="lsRecoveryNote"></span></p>
         </div>
@@ -534,7 +535,11 @@
           <div id="lsSavedGaps" class="note"></div>
           <div id="lsTrace" class="note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
         </div>
-        <button id="lsCopySession" class="hide">Copy session</button>
+        <div class="row" style="gap:8px">
+          <button id="lsImport" class="primary hide">Add Switch session to comparison</button>
+          <button id="lsCopySession" class="hide">Copy session</button>
+        </div>
+        <p id="lsImportStatus" class="note" role="status"></p>
         <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This replaces the saved totals since boot or reset for the controller that requested shutdown.</p>
         <details class="more"><summary>How to read the counts</summary>
           <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
@@ -547,12 +552,12 @@
       <div class="colhead" style="margin-top:18px">Compare runs</div>
       <div class="row" style="margin:8px 0 0;gap:8px">
         <input type="text" id="lsLabel" maxlength="40" placeholder="Name this run, e.g. Pro Micro · couch" aria-label="Run name">
-        <button id="lsSave" class="primary">Save this run</button>
-        <button id="lsReset">Reset counters</button>
+        <button id="lsSave">Save live counters</button>
+        <button id="lsReset">Reset live counters</button>
       </div>
-      <div class="tblwrap"><table class="mv"><thead><tr><th>Run</th><th>Date</th><th>Connected</th><th>Stutters/min</th><th>Freezes/min</th><th>Longest gap</th><th>Moves</th><th></th></tr></thead><tbody id="lsRuns"></tbody></table></div>
+      <div class="tblwrap"><table class="mv"><thead><tr><th>Run</th><th>Mode share</th><th>Connected</th><th>Stutters/min</th><th>Freezes/min</th><th>Longest stutter</th><th>Gaps ≥2.5 s</th><th>Recoveries</th><th>USB max</th><th>Moves</th><th>Saved</th><th></th></tr></thead><tbody id="lsRuns"></tbody></table></div>
       <div class="row" style="margin:10px 0 0;gap:8px"><button id="lsCopy">Copy table</button>
-        <span class="note" style="flex:1;margin:0">To compare boards: reset, play 15+ minutes in your usual spot, save the run; swap boards and repeat. Saved runs stay in this browser.</span></div>
+        <span class="note" style="flex:1;margin:0">For Switch tests, add the last saved session above. Live counters cover the current boot or the time since reset. Use the same browser and page for each run. Copy the table to keep a separate record.</span></div>
     </div>
 
     <div class="card wide" id="linkCard">
@@ -2645,7 +2650,13 @@ async function readLinkStats(){
   const d=parseStats(await readFrame(0xB5,110));
   if(d?.saved?.engine!=null){
     await send([0x2B]);
-    d.saved.trace=traceText(await readFrame(0xB6,88));
+    const f=await readFrame(0xB6,88);
+    d.saved.trace=traceText(f);
+    if(f?.length===104 && f[0]===2 && f[1]<=8){
+      d.saved.cycles=[88,92,96].map(i=>u32(f,i));
+      d.saved.recoveries=u32(f,100);
+      d.saved.usbMax=f[6]?u16(f,2):null;
+    }
   }
   return d;
 }
@@ -2669,7 +2680,16 @@ function showLinkDetails(d,s){
       "After eight cycles without input replies the puck returns to A until restarted or the mode changes.";
     const sel=$("#lsEngine");
     if(!sel.disabled) sel.value=String(d.engine&3);
-    $("#lsEngineState").textContent=engineText(d.engine)+(d.slots.filter(s=>s.bonded).length>1?" · Multiple bonds detected. Using A.":"");
+    const bonds=d.slots.filter(s=>s.bonded).length;
+    const checks=[
+      [lastP?.[1]===4,"Switch Pro + gyro","Select Switch Pro + gyro"],
+      [lastP?.[22]===1,"Remember last mode on","Turn on Remember last mode"],
+      [bonds===1,"One bond",bonds?"Multiple bonds · A only":"Pair a controller"],
+      [!enabled,"Hitch moves off","Hitch moves on"]
+    ];
+    $("#lsSetup").innerHTML=checks.map(([ok,yes,no])=>'<span class="chip '+(ok?"ok":"warn")+'">'+(ok?yes:no)+'</span>').join("");
+    $("#lsEngineState").textContent="Current connection · "+engineText(d.engine)+
+      (bonds>1?" · Multiple bonds detected. Using A.":"");
   }
   const saved=d.saved;
   $("#lsTrace").textContent=saved?.trace||"";
@@ -2680,6 +2700,7 @@ function showLinkDetails(d,s){
     "No session saved yet.";
   $("#lsSavedGaps").textContent=saved?gapText(saved.st,saved.gaps):"";
   $("#lsCopySession").classList.toggle("hide",!saved);
+  updateSwitchImport(saved);
 }
 $("#lsCopySession").onclick=async()=>{
   try{
@@ -2801,15 +2822,53 @@ async function resetStats(){
 // ---- saved runs (this browser only) ----
 const RUNS_KEY="opk_ls_runs";
 function loadRuns(){ try{ return JSON.parse(localStorage.getItem(RUNS_KEY))||[]; }catch(e){ return []; } }
-function storeRuns(r){ try{ localStorage.setItem(RUNS_KEY, JSON.stringify(r.slice(0,30))); }catch(e){} }
-function runRow(r){ return [r.label, new Date(r.t).toLocaleDateString(), fmtMins(r.conn), fmtRate(perMin(r.st,r.conn)),
-  fmtRate(perMin(r.fz,r.conn)), r.worst?r.worst+" ms":"—", String(r.moves)]; }
+function storeRuns(r){
+  try{ localStorage.setItem(RUNS_KEY,JSON.stringify(r)); return true; }
+  catch(e){ toast("Browser storage unavailable. Copy the session instead.",true); return false; }
+}
+function updateSwitchImport(s){
+  const button=$("#lsImport"), info=$("#lsImportStatus");
+  button.classList.toggle("hide",!s?.cycles);
+  if(!s?.cycles){
+    info.textContent=(s?.engine&64)?"Waiting for session details. Reconnect if they do not load.":"";
+    return;
+  }
+  const duplicate=loadRuns().some(r=>r.key===JSON.stringify(s));
+  button.disabled=duplicate || !s.seconds;
+  info.textContent=duplicate?"A matching session is already in Compare runs. If you just played again, check that the new shutdown saved.":!s.seconds?"No connected time recorded.":"The comparison uses the saved Switch data, including the mode recorded at shutdown.";
+}
+$("#lsImport").onclick=()=>{
+  const s=lsData?.saved;
+  if(!s?.cycles || !s.seconds) return;
+  const runs=loadRuns(), key=JSON.stringify(s);
+  if(runs.some(r=>r.key===key)) return;
+  if(runs.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
+  const mode=s.engine&3, total=s.cycles.reduce((sum,n)=>sum+n,0);
+  const label="Switch "+("ABC"[mode]||"?")+" · end Ch "+s.ch+
+    (s.engine&8?" · fallback":s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
+  const pct=total?100*s.cycles[mode]/total:0;
+  const share=pct>99.99 && pct<100?">99.99":pct>0 && pct<0.01?"<0.01":pct.toFixed(2);
+  runs.unshift({key,label,t:Date.now(),conn:s.seconds,st:s.st,fz:s.fz,worst:s.worst,
+    long:s.gaps.long,share:total?("ABC"[mode]+" "+share+"%"):"—",
+    recoveries:s.recoveries,usbMax:s.usbMax,details:$("#lsSession").innerText.trim()});
+  if(storeRuns(runs)){ renderRuns(); toast("Switch session added to Compare runs"); }
+};
+const runColumns=["Run","Mode share","Connected","Stutters/min","Freezes/min","Longest stutter","Gaps ≥2.5 s","Recoveries","USB max","Moves","Saved"];
+function runRow(r){
+  const rate=n=>!r.conn?"—":n && 60*n/r.conn<0.01?"<0.01":(60*n/r.conn).toFixed(2);
+  return [r.label,r.share||"—",fmtMins(r.conn),rate(r.st),rate(r.fz),
+    r.worst?r.worst+" ms":"—",r.long??"—",r.recoveries??"—",
+    r.usbMax!=null?r.usbMax+(r.usbMax===65535?"+":"")+" ms":"—",r.moves??"—",new Date(r.t).toLocaleString()];
+}
 function renderRuns(){
   const runs=loadRuns(), tb=$("#lsRuns");
   tb.innerHTML = runs.length ? runs.map((r,i)=>'<tr>'+runRow(r).map((c,j)=>'<td'+(j===3?' style="color:var(--fg);font-weight:600"':'')+'>'+escHtml(c)+'</td>').join("")
     +'<td><button data-del="'+i+'" title="Delete this run" aria-label="Delete run '+escHtml(r.label)+'">✕</button></td></tr>').join("")
-    : '<tr><td class="empty" colspan="8">No saved runs yet.</td></tr>';
-  tb.querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>{ const r=loadRuns(); r.splice(+b.dataset.del,1); storeRuns(r); renderRuns(); });
+    : '<tr><td class="empty" colspan="'+(runColumns.length+1)+'">No saved runs yet.</td></tr>';
+  tb.querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>{
+    const r=loadRuns(); r.splice(+b.dataset.del,1); if(storeRuns(r)) renderRuns();
+  });
+  updateSwitchImport(lsData?.saved);
 }
 $("#lsSave").onclick=()=>{
   if(!lsData) return;
@@ -2817,14 +2876,16 @@ $("#lsSave").onclick=()=>{
   if(!s || s.totConn<60){ toast("Play at least a minute first",true); return; }
   const label=($("#lsLabel").value.trim()) || ("Run "+(loadRuns().length+1));
   const r=loadRuns();
-  r.unshift({label, t:Date.now(), conn:s.totConn, st:s.totSt, fz:s.totFz, worst:s.totWorst, moves:lsData.moves.length,
+  if(r.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
+  r.unshift({label, t:Date.now(), long:s.gaps?.long, conn:s.totConn, st:s.totSt, fz:s.totFz, worst:s.totWorst, moves:lsData.moves.length,
     build:($("#stBuild")?$("#stBuild").textContent:"")});
-  storeRuns(r); renderRuns(); toast("Run saved");
+  if(storeRuns(r)){ renderRuns(); toast("Live counters saved"); }
 };
 $("#lsCopy").onclick=async()=>{
   const runs=loadRuns(); if(!runs.length){ toast("No saved runs to copy",true); return; }
-  const head=["Run","Date","Connected","Stutters/min","Freezes/min","Longest gap","Moves","Build"];
-  const txt=[head.join("\t"), ...runs.map(r=>[...runRow(r), r.build||""].join("\t"))].join("\n");
+  const head=[...runColumns,"Seconds","Stutters","Freezes","Build","Session details"];
+  const cell=v=>String(v).replace(/[\t\r\n]+/g," ").replace(/^(?=\s*[=+@-])/,"'");
+  const txt=[head.join("\t"), ...runs.map(r=>[...runRow(r),r.conn,r.st,r.fz,r.build||"",r.details||""].map(cell).join("\t"))].join("\n");
   try{ await navigator.clipboard.writeText(txt); toast("Copied — paste into a message or sheet"); }
   catch(e){ log("copy failed — runs:\n"+txt); toast("Copy blocked — table written to the log",true); }
 };
