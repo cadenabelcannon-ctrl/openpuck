@@ -1,15 +1,11 @@
-// hitch_policy.h -- channel-switching policy driven by input hitches the player can feel.
+// The stock recovery watches average delivery. This optional policy
+// reacts to shorter bursts of missed replies. The caller supplies only
+// journal-approved alternatives and excludes polling stalls and stale data.
 //
-// The 0.9.67 recovery policy reacts to AVERAGE delivery (success < 55% for 3 s). Interference is bursty: a
-// link that averages 85-90% can still freeze input for 50-200 ms every few seconds and never qualify. This
-// policy counts hitches -- gaps between delivered reports long enough to notice -- and moves only when
-// another channel is better beyond reasonable doubt. Nothing in it is fitted to a particular room:
-//   - the hitch length is about human perception, not RF conditions;
-//   - channels are judged against each other, with statistical bounds so chance doesn't trigger a move;
-//   - it backs off when moving stops paying off (every channel busy);
-//   - on a weak signal it leaves the channel alone (range problems aren't channel problems).
-// Hardware-free: the caller feeds per-poll outcomes and acts on the returned target, so the same code runs in
-// the firmware and in the host simulator.
+// A strong average can hide bursts long enough to freeze several
+// frames. Compare loss rates with confidence bounds, back off after
+// unhelpful moves and leave weak signals alone. Inputs come from the
+// caller so host tests can replay the same decisions without a radio.
 #pragma once
 #include <stdint.h>
 
@@ -18,8 +14,6 @@
 #define HP_CH_COUNT \
 	39 // HP_CH_MIN..HP_CH_MAX step 2, the set the firmware may recover onto
 
-// A freeze this long is noticeable in play (several 60 fps frames of stale input).
-#define HP_HITCH_MS 40u
 // Recent-history span the current channel is judged on.
 #define HP_RECENT_S 20u
 // Hitches within HP_RECENT_S before a move is even considered: the problem must be felt, not just measured.
@@ -62,12 +56,12 @@ struct HpChannel {
 class HitchPolicy {
     public:
 	void begin(uint8_t startCh, uint32_t now);
-	// One poll cycle (after any retry): did a fresh report arrive, and its RSSI in dBm (0 if unknown).
-	void notePoll(uint32_t now, bool replied, int8_t rssiDbm);
+	// A loss gap ends on the first fresh report after missed replies.
+	void notePoll(bool replied, int8_t rssiDbm, bool lossGap);
 	// Call at least once per second. Returns the channel to move to, or 0 to stay. canAct = false keeps the
 	// bookkeeping going while the caller couldn't start a move anyway (another move in flight, several
 	// controllers live, ...).
-	uint8_t tick(uint32_t now, bool canAct = true);
+	uint8_t tick(uint32_t now, bool canAct, uint64_t eligible);
 	// The caller completed (ok) or rolled back (!ok) a move this policy asked for.
 	void hopped(uint8_t ch, uint32_t now, bool ok);
 	// Something else moved the link (the 0.9.67 recovery, a manual hop, the journal builder).
@@ -111,7 +105,8 @@ class HitchPolicy {
 
 	HpChannel m_chs[HP_CH_COUNT];
 	uint8_t m_ch = 18;
-	uint32_t m_arrivedMs = 0, m_lastReplyMs = 0, m_secStartMs = 0;
+	uint32_t m_arrivedMs = 0, m_secStartMs = 0;
+	uint64_t m_eligible = 0;
 	bool m_haveReply = false;
 
 	// per-second accumulators and the recent ring

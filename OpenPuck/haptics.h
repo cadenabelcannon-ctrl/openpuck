@@ -163,9 +163,8 @@ bool hapticSteamRumble(uint16_t lowFreq, uint16_t highFreq, uint8_t slot = 0);
 bool hapticFeedback(uint8_t slot, bool on);
 
 // queue + flush the pending host/test/stop relay inside the poll cadence (called from rf_link).
-// rfConnFlushRelay's s1 must carry a PID distinct from the GET poll that follows it. g_relayPid
-// is initialised 2 ahead of g_pollPid and both increment once per cycle, so the 2-bit PIDs stay
-// 2 apart (mod 4) forever and never collide — keeping the controller from deduplicating the GET.
+// Derive the relay PID from this cycle's E3 PID. E4 also consumes
+// a poll ID, so separate counters can drift across channel changes.
 // Stability test: when g_stabTest (WebUSB cmd 0x0F), buzz all controllers every 10s to keep them awake for an
 // unattended uptime-until-hang measurement. hapticStabTask() is called from loop().
 extern bool g_stabTest;
@@ -175,6 +174,8 @@ void rfConnQueueHapticRelay();
 // returns true if a relay frame was actually transmitted this call (queue had an entry), so the poll loop can
 // count relay TXs separately from poll cycles.
 bool rfConnFlushRelay(uint8_t ch, uint8_t s1);
+#define RELAY_FRAME_SIZE (5u + RELAY_MAXP + 3u)
+uint8_t rfTakeRelay(uint8_t (&payload)[RELAY_FRAME_SIZE], bool latestRumble);
 // times a relay-ring drain hit its iteration cap (head/tail desync or corruption) -- non-zero means we caught
 // and recovered from what would otherwise be an IRQ-off watchdog hang. Surfaced on the WebUSB panel.
 extern volatile uint16_t g_ringFault;

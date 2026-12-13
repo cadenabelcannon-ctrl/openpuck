@@ -151,6 +151,13 @@ void rfConfig(uint8_t ch)
 	NRF_RADIO->TASKS_DISABLE = 1;
 	RWAIT_DISABLED();
 	NRF_RADIO->EVENTS_DISABLED = 0;
+	rfConfigIdle(ch);
+}
+
+// Link3 checks STATE before taking the radio. Reissuing DISABLE
+// here would replace its event-driven setup with a blocking wait.
+void rfConfigIdle(uint8_t ch)
+{
 	NRF_RADIO->MODE = ((uint32_t)g_mode << RADIO_MODE_MODE_Pos);
 	NRF_RADIO->FREQUENCY = ch;
 	// +8dBm = the nRF52840's max TX power (was 0dBm). The link margin is thin on

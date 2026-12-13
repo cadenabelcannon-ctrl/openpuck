@@ -1,16 +1,15 @@
-// link_stats.h -- connection-quality numbers for the WebUSB panel: input stutters as the player feels them, and
-// a log of the channel moves the puck made.
+// A fresh input report advances the controller sequence. Radio delivery
+// includes repeated reports. Track both to distinguish loss and stale input.
 //
-// A stutter is a gap of LS_STUTTER_MS or more between two fresh reports from the same controller (several
-// 60 fps frames of stale input); a freeze is one of LS_FREEZE_MS or more. Gaps longer than LS_GAP_MAX_MS are a
-// reconnect, not a stutter, and are left out. Counts are kept per controller over a rolling LS_WINDOW_S window
-// and as totals since the last reset (boot or the panel's Reset button), along with how many seconds the
-// controller was connected, so a rate per connected minute can be compared across boards and rooms.
-//
-// Loop context only (rf_link's poll path and hitchTask, and webusbPoll building the frame).
+// Per-controller totals since reset and a rolling minute use connected
+// time so sessions of different lengths can be compared. Gaps at least
+// 2.5 s include reconnects and stay out of stutter rates. The separate
+// trace includes them. All writers run in loop context. Only an explicit
+// Switch shutdown queues a flash save, never a momentary outage.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "poll_plan.h"
 
 #define LS_STUTTER_MS 40u
 #define LS_FREEZE_MS 100u
@@ -22,8 +21,26 @@
 #define LS_CAUSE_OTHER \
 	2 // the 0.9.67 recovery, a manual hop, or the journal builder
 
-// One poll cycle for a slot: replied = a fresh report arrived.
-void linkStatsPoll(uint8_t slot, bool replied, uint32_t now);
+// Only missed-reply gaps are evidence for changing frequency.
+bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
+		   uint8_t channel = 0, PollMode mode = POLL_CONTROL,
+		   bool recovery = false);
+void linkStatsUsbQueued(uint8_t slot, uint32_t now);
+void linkStatsHandoff(uint8_t mask);
+
+#define LS_SNAPSHOT_LEN 22u
+#define LS_TRACE_V1_LEN (8u + 8u * 10u)
+#define LS_TRACE_V2_LEN (LS_TRACE_V1_LEN + 4u * 4u)
+#define LS_TRACE_LEN (LS_TRACE_V2_LEN + 8u * 4u)
+void link3Fault(uint8_t slot);
+void link3Launch(uint8_t slot, uint32_t slip);
+void link3Queued(uint8_t slot, uint32_t age);
+void link3Overflow(uint8_t slot);
+#define LS_RECORD_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
+extern uint8_t g_lastSession[LS_RECORD_LEN];
+void linkStatsTrace(uint8_t *out, uint8_t slot);
+void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,
+		       bool adaptive);
 // Closes finished seconds; call at least once a second.
 void linkStatsTick(uint32_t now);
 // Zero every counter and the move log (the panel's Reset button).
@@ -40,6 +57,7 @@ struct LinkStatsPolicy {
 	uint8_t flags; // LSP_*
 	uint8_t futile; // hitch policy's futile-move streak
 	uint8_t recentHitches; // hitch policy's last-20 s count
+	uint8_t engine;
 };
 #define LSP_JUDGING \
 	0x01 // the hitch policy is watching the link (exactly one controller connected)
@@ -47,8 +65,11 @@ struct LinkStatsPolicy {
 #define LSP_PENDING 0x04 // a move it asked for is in flight
 #define LSP_AUTO 0x08 // automatic channel moves are enabled at all
 
+#define LSP_ADAPTIVE 0x10
+#define LSP_INDEPENDENT_D 0x20
+#define LS_BASE_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
 // Payload of the 0xB5 frame (see webusb_config.cpp for the wire layout). Returns bytes written, 0 if cap is
 // too small.
-#define LS_FRAME_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
+#define LS_FRAME_LEN (LS_BASE_LEN + 4u * 8u + LS_SNAPSHOT_LEN + 1u)
 size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 			   const LinkStatsPolicy &pol);

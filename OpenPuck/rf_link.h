@@ -226,3 +226,5 @@ void rfHitchPolicyState(LinkStatsPolicy *out);
 bool rfChannelHandoffHostGrace(int slot);
 // Per-loop: host-frame beacons + connected-mode poll + remote-wakeup + QoS hop + per-second stats.
 void rfLinkTask();
+bool rfAsyncBusy();
+void rfAsyncService();

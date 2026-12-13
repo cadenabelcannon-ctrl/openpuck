@@ -12,6 +12,7 @@ class SwitchProController : public IController {
     public:
 	void begin() override;
 	void task() override;
+	void service(bool maintenance);
 	bool dynamicMount() const override
 	{
 		return true;
@@ -22,3 +23,4 @@ class SwitchProController : public IController {
 	void mountSlots(uint8_t k) override;
 };
 extern SwitchProController g_switchPro;
+void switchProCapture(uint8_t bond, uint32_t receivedUs);

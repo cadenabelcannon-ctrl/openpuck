@@ -30,6 +30,7 @@ using namespace Adafruit_LittleFS_Namespace;
 #include "controllers.h"
 #include "haptics.h"
 #include "rf_link.h"
+#include "mode_switch_pro.h"
 #include "puck_hid.h" // puckCmdLogDrain()
 #include "rf_diag.h"
 #include "webusb_config.h"
@@ -345,6 +346,15 @@ uint8_t g_loopWorst = 0;
 uint16_t g_loopWorstUs = 0; // that section's avg us per iteration
 void loop()
 {
+	// A Link3 exchange leases the RADIO and DMA buffer across loop
+	// iterations. USB has its own deadline and one writer. Defer
+	// commands that retune the radio, remount USB or write flash.
+	if (rfAsyncBusy()) {
+		rfAsyncService();
+		g_switchPro.service(false);
+		usbTxPump();
+		return;
+	}
 	// feed the watchdog; if we ever stop, the ~8s WDT auto-resets us
 	NRF_WDT->RR[0] = WDT_RR_RR_Reload;
 	faultDiagBeat(); // loop heartbeat -- the SOF blob reports ms-since-beat so a wedge is visible live
@@ -386,6 +396,8 @@ void loop()
 	t = micros();
 	faultDiagSetStage(4);
 	rfLinkTask();
+	if (rfAsyncBusy())
+		return;
 	acc[4] += (uint32_t)(micros() - t);
 	t = micros();
 	faultDiagSetStage(5);
@@ -436,6 +448,8 @@ void loop()
 	rfDiagTask();
 	faultDiagSetStage(4);
 	rfLinkTask();
+	if (rfAsyncBusy())
+		return;
 	faultDiagSetStage(5);
 	hapticTask();
 	faultDiagSetStage(6);

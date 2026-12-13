@@ -7,6 +7,8 @@
 #include "rf_link.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "link_stats.h"
+#include "poll_engine.h"
 #include <Adafruit_TinyUSB.h>
 #include <Adafruit_LittleFS.h>
 #include <InternalFileSystem.h>
@@ -408,12 +410,13 @@ static uint8_t jcBatteryNibble(uint8_t bond)
 		cap = 0; // empty
 	return (uint8_t)(cap << 1); // -> 0,2,4,6,8 (even; leaves bit4 clear)
 }
-// Standard input-report prefix [0..11] (timer, battery/conn, 3 button bytes, both packed sticks, vibrator),
-// shared by the streamed 0x30 report and the 0x21 subcommand-reply reports the host reads during init.
-static void jcInputPrefix(uint8_t slot, uint8_t *out)
+static Link3Buttons changes[NSLOT];
+static Link3Pacer pace[NSLOT];
+static uint32_t received[NSLOT];
+static bool unqueued[NSLOT];
+
+static uint32_t mappedButtons(uint8_t bond)
 {
-	uint8_t bond = jcBondOf(
-		slot); // input data comes from the mapped controller; timer/state stay per USB slot
 	uint32_t b = g_in[bond].buttons;
 	// QAM (3 dots) remap -> applied via codeToJc below like a back paddle (so Capture(18)/any target work).
 	bool qam = g_qamMap && (b & TB_QAM);
@@ -469,6 +472,25 @@ static void jcInputPrefix(uint8_t slot, uint8_t *out)
 		jc |= codeToJc(g_back[3], fA, fB, fX, fY);
 	if (qam)
 		jc |= codeToJc(g_qamMap, fA, fB, fX, fY);
+	return jc;
+}
+
+void switchProCapture(uint8_t bond, uint32_t receivedUs)
+{
+	if (changes[bond].push(mappedButtons(bond), receivedUs))
+		link3Overflow(bond);
+	received[bond] = receivedUs;
+	unqueued[bond] = true;
+}
+
+static void jcInputPrefix(uint8_t slot, uint8_t *out, bool stream = false)
+{
+	const uint8_t bond = jcBondOf(slot);
+	uint32_t jc = mappedButtons(bond);
+	// Subcommand replies may be built from the USB callback. Only
+	// the main loop's 0x30 stream consumes pending input transitions.
+	if (stream && pollAsyncSelected())
+		jc = changes[bond].pop(jc, pollAsyncClock());
 	out[0] = g_jcTimer[slot]++;
 
 	// bat_con byte: [7:5]=capacity, bit4=charging, bit0=host_powered (see jcBatteryNibble). The controllers are
@@ -493,7 +515,7 @@ static void switchProBuild(uint8_t slot, uint8_t out[63])
 	uint8_t bond =
 		jcBondOf(slot); // IMU data comes from the mapped controller
 	memset(out, 0, 63);
-	jcInputPrefix(slot, out);
+	jcInputPrefix(slot, out, true);
 	// Gyro slot order follows hid-nintendo: raw+6 = ROLL, raw+8 = PITCH, raw+10 = YAW. Source routing (a proper
 	// rotation, det +1): SwitchX<-+gy, SwitchY<--gx, SwitchZ<-+gz.
 	//
@@ -944,6 +966,9 @@ void SwitchProController::mountSlots(uint8_t k)
 		// Each re-enumeration restarts the host handshake -- clear this USB slot's gate + reply FIFO so we
 		// don't stream 0x30 before the (new) host has re-selected report mode.
 		g_swProReportMode[u] = 0;
+		pace[u].valid = false;
+		changes[jcBondOf(u)].reset();
+		unqueued[jcBondOf(u)] = false;
 		g_jcQh[u] = g_jcQt[u] = 0;
 		// reset the rumble decoder + relay dedup so a stale amplitude from a
 		// prior session can't carry across the reconnect
@@ -954,12 +979,17 @@ void SwitchProController::mountSlots(uint8_t k)
 }
 void SwitchProController::task()
 {
+	service(true);
+}
+
+void SwitchProController::service(bool maintenance)
+{
 	for (uint8_t s = 0; s < g_usbMountCount; s++) {
 		if (!g_swPro[s].ready())
 			continue;
 		// Deferred user-cal flash write (queued by the USB ISR; debounced so a calibration write-burst
 		// is one save). Per-slot: each Pro Controller saves its own mirror.
-		if (g_userCalDirty[s] &&
+		if (maintenance && g_userCalDirty[s] &&
 		    (unsigned long)(millis() - g_userCalDirtyMs[s]) > 250u) {
 			g_userCalDirty[s] = false;
 			saveUserCal((uint8_t)s);
@@ -976,11 +1006,25 @@ void SwitchProController::task()
 		// not until the host has finished init + selected 0x30
 		if (g_swProReportMode[s] != 0x30)
 			continue;
-		if (millis() - g_swProLastMs[s] < USB_STREAM_MS)
-			continue;
+		const uint8_t bond = jcBondOf(s);
+		if (pollAsyncSelected()) {
+			if (!pace[s].due(pollAsyncClock()))
+				continue;
+		} else {
+			pace[s].valid = false;
+			changes[bond].reset();
+			unqueued[bond] = false;
+			if (millis() - g_swProLastMs[s] < USB_STREAM_MS)
+				continue;
+		}
 		g_swProLastMs[s] = millis();
 		uint8_t p[63];
 		switchProBuild((uint8_t)s, p);
 		usbTxHid(&g_swPro[s], 0x30, p, sizeof p);
+		linkStatsUsbQueued(bond, millis());
+		if (unqueued[bond]) {
+			link3Queued(bond, pollAsyncClock() - received[bond]);
+			unqueued[bond] = false;
+		}
 	}
 }

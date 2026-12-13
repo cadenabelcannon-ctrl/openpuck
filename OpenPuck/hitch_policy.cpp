@@ -38,7 +38,7 @@ void HitchPolicy::begin(uint8_t startCh, uint32_t now)
 	m_rollbackUntilMs = 0;
 }
 
-void HitchPolicy::notePoll(uint32_t now, bool replied, int8_t rssiDbm)
+void HitchPolicy::notePoll(bool replied, int8_t rssiDbm, bool lossGap)
 {
 	m_secPolls++;
 	if (!replied)
@@ -48,10 +48,8 @@ void HitchPolicy::notePoll(uint32_t now, bool replied, int8_t rssiDbm)
 		m_secRssiSum += rssiDbm;
 		m_secRssiN++;
 	}
-	if (m_haveReply && now - m_lastReplyMs >= HP_HITCH_MS &&
-	    m_secHitches < 0xFFFFu)
+	if (m_haveReply && lossGap && m_secHitches < 0xFFFFu)
 		m_secHitches++;
-	m_lastReplyMs = now;
 	m_haveReply = true;
 }
 
@@ -182,8 +180,8 @@ uint8_t HitchPolicy::pickTarget(float curLo, bool backstop, uint32_t now)
 	int best = -1;
 	float bestHi = 0;
 	for (int i = 0; i < HP_CH_COUNT; i++) {
-		if (i == cur || (int32_t)(m_chs[i].avoidUntilMs - now) > 0 ||
-		    !known(i))
+		if (!(m_eligible & (1ULL << i)) || i == cur ||
+		    (int32_t)(m_chs[i].avoidUntilMs - now) > 0 || !known(i))
 			continue;
 		const float hi = rateHi(i);
 		if (hi > knownLimit)
@@ -204,7 +202,7 @@ uint8_t HitchPolicy::pickTarget(float curLo, bool backstop, uint32_t now)
 		best = -1;
 		int bestClose = 0, bestClear = 0;
 		for (int i = 0; i < HP_CH_COUNT; i++) {
-			if (i == cur ||
+			if (!(m_eligible & (1ULL << i)) || i == cur ||
 			    (int32_t)(m_chs[i].avoidUntilMs - now) > 0 ||
 			    known(i))
 				continue;
@@ -242,8 +240,8 @@ uint8_t HitchPolicy::pickTarget(float curLo, bool backstop, uint32_t now)
 
 	// 3) backstop with everything tried: the best-measured channel
 	for (int i = 0; i < HP_CH_COUNT; i++) {
-		if (i == cur || (int32_t)(m_chs[i].avoidUntilMs - now) > 0 ||
-		    !known(i))
+		if (!(m_eligible & (1ULL << i)) || i == cur ||
+		    (int32_t)(m_chs[i].avoidUntilMs - now) > 0 || !known(i))
 			continue;
 		const float hi = rateHi(i);
 		if (best < 0 || hi < bestHi) {
@@ -262,8 +260,9 @@ void HitchPolicy::armCooldown()
 	m_cooldownUntilMs = m_arrivedMs + cd;
 }
 
-uint8_t HitchPolicy::tick(uint32_t now, bool canAct)
+uint8_t HitchPolicy::tick(uint32_t now, bool canAct, uint64_t eligible)
 {
+	m_eligible = eligible;
 	while (now - m_secStartMs >= 1000u) {
 		m_secStartMs += 1000u;
 		closeSecond();
@@ -290,7 +289,7 @@ uint8_t HitchPolicy::tick(uint32_t now, bool canAct)
 		armCooldown();
 	}
 
-	if (resident < HP_MIN_RESIDENCY_MS || !canAct)
+	if (resident < HP_MIN_RESIDENCY_MS || !canAct || !m_eligible)
 		return 0;
 
 	// Backstop: a collapsing link moves, on the same terms as 0.9.67 -- once per residence, and not within the
@@ -349,6 +348,8 @@ void HitchPolicy::hopped(uint8_t ch, uint32_t now, bool ok)
 	m_haveReply =
 		false; // the move's own pause is not the new channel's fault
 	memset(m_ringHitches, 0, sizeof m_ringHitches);
+	m_secPolls = m_secReplies = m_secHitches = m_secRssiN = 0;
+	m_secRssiSum = 0;
 	m_failStreak = 0;
 	if (!ok) {
 		const int idx = idxOf(ch);
@@ -370,6 +371,8 @@ void HitchPolicy::externalMove(uint8_t ch, uint32_t now)
 {
 	m_haveReply = false;
 	memset(m_ringHitches, 0, sizeof m_ringHitches);
+	m_secPolls = m_secReplies = m_secHitches = m_secRssiN = 0;
+	m_secRssiSum = 0;
 	m_failStreak = 0;
 	m_ch = ch;
 	m_arrivedMs = now;

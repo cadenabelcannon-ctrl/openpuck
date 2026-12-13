@@ -489,7 +489,7 @@
 
     <div class="card wide hide" id="qualityCard">
       <h2>Connection quality</h2>
-      <p class="lede">How smooth the controller feels, in numbers. A <strong>stutter</strong> is 40 ms or more without fresh input (a few frozen frames); a <strong>freeze</strong> is 100 ms or more. Only connected time counts, so runs compare fairly.</p>
+      <p class="lede">These live counters cover the current boot. A <strong>stutter</strong> is 40 ms or more without fresh input (a few frozen frames); a <strong>freeze</strong> is 100 ms or more. Only connected time counts, so runs compare fairly.</p>
       <div class="slot-tabs" id="lsSlotTabs" style="display:none"></div>
       <div class="statgrid">
         <div class="stat"><div class="k">Stutters / min</div><div class="v" id="lsRate">—</div><div class="s">last minute</div></div>
@@ -508,6 +508,49 @@
         <div class="stat"><div class="k">Connected</div><div class="v" id="lsConn">—</div><div class="s" id="lsConnS">&nbsp;</div></div>
         <div class="stat"><div class="k">Longest gap</div><div class="v" id="lsWorstTot">—</div><div class="s">since reset</div></div>
       </div>
+      <section id="lsDetail" class="hide">
+        <div class="colhead" style="margin-top:18px">Input gaps since reset</div>
+        <p class="note" id="lsGaps"></p>
+        <div class="row setting">
+          <label style="width:auto;flex-basis:auto" for="lsAdaptive">Hitch-driven channel moves</label>
+          <button class="tog" id="lsAdaptive" role="switch" aria-checked="false">off</button>
+        </div>
+        <p class="note">Leave this off for standard recovery. When on, the puck can also move after repeated missed replies. It waits for neutral controls and only considers channels rated good in the RF journal.</p>
+        <div id="lsEngineBox" class="hide">
+          <div class="row setting" style="flex-wrap:wrap">
+            <label style="width:auto;flex-basis:auto" for="lsEngine">Switch Pro polling</label>
+            <select id="lsEngine" style="max-width:100%">
+              <option value="0">A · PID fix only</option>
+              <option value="1">B · Hardware turnaround</option>
+              <option value="2">C · Timed polling</option>
+              <option value="3" id="lsLink3" disabled hidden>D · Link3 asynchronous</option>
+            </select>
+          </div>
+          <div class="chips" id="lsSetup" aria-label="Switch test setup"></div>
+          <p class="note" id="lsEngineState"></p>
+          <div id="lsDInfo" class="hide" style="border-left:3px solid var(--acc);padding-left:14px;margin:12px 0">
+            <strong>D · Link3 experiment</strong>
+            <p class="note" style="margin:5px 0">The radio listens while the puck services USB reports. D keeps the latest motion sample and queues up to four button changes. Use the saved poll counts below to verify the test.</p>
+          </div>
+          <p class="note">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B and C require one saved pairing and a live Switch Pro link. <span id="lsRecoveryNote"></span></p>
+        </div>
+        <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
+        <div id="lsSession">
+          <div id="lsActual" class="hide" style="font-weight:650;margin-top:10px;padding:10px 14px;border-radius:8px;background:var(--bg);border-left:3px solid currentColor"></div>
+          <div id="lsSavedInfo" style="line-height:1.55;margin-top:8px"></div>
+          <div id="lsSavedGaps" class="note"></div>
+          <div id="lsTrace" class="note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
+        </div>
+        <div class="row" style="gap:8px">
+          <button id="lsImport" class="primary hide">Add Switch session to comparison</button>
+          <button id="lsCopySession" class="hide">Copy session</button>
+        </div>
+        <p id="lsImportStatus" class="note" role="status"></p>
+        <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This replaces the saved totals since boot or reset for the controller that requested shutdown.</p>
+        <details class="more"><summary>How to read the counts</summary>
+          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Link3 measures the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+        </details>
+      </section>
       <div class="chips" id="lsPolicy"></div>
       <div class="colhead" style="margin-top:18px">Channel moves</div>
       <div class="tblwrap"><table class="mv"><thead><tr><th>When</th><th>Move</th><th>Why</th><th>Result</th><th>Stutters/min before</th><th>After</th></tr></thead><tbody id="lsMoves"></tbody></table></div>
@@ -515,12 +558,12 @@
       <div class="colhead" style="margin-top:18px">Compare runs</div>
       <div class="row" style="margin:8px 0 0;gap:8px">
         <input type="text" id="lsLabel" maxlength="40" placeholder="Name this run, e.g. Pro Micro · couch" aria-label="Run name">
-        <button id="lsSave" class="primary">Save this run</button>
-        <button id="lsReset">Reset counters</button>
+        <button id="lsSave">Save live counters</button>
+        <button id="lsReset">Reset live counters</button>
       </div>
-      <div class="tblwrap"><table class="mv"><thead><tr><th>Run</th><th>Date</th><th>Connected</th><th>Stutters/min</th><th>Freezes/min</th><th>Longest gap</th><th>Moves</th><th></th></tr></thead><tbody id="lsRuns"></tbody></table></div>
+      <div class="tblwrap"><table class="mv"><thead><tr><th>Run</th><th>Mode share</th><th>Connected</th><th>Stutters/min</th><th>Freezes/min</th><th>Longest stutter</th><th>Gaps ≥2.5 s</th><th>Recoveries</th><th>USB max</th><th>Moves</th><th>Saved</th><th></th></tr></thead><tbody id="lsRuns"></tbody></table></div>
       <div class="row" style="margin:10px 0 0;gap:8px"><button id="lsCopy">Copy table</button>
-        <span class="note" style="flex:1;margin:0">To compare boards: reset, play 15+ minutes in your usual spot, save the run; swap boards and repeat. Saved runs stay in this browser.</span></div>
+        <span class="note" style="flex:1;margin:0">For Switch tests, add the last saved session above. Live counters cover the current boot or the time since reset. Use the same browser and page for each run. Copy the table to keep a separate record.</span></div>
     </div>
 
     <div class="card wide" id="linkCard">
@@ -621,7 +664,7 @@
 
     <div class="card wide" id="backupCard">
       <h2>Backup &amp; clone</h2>
-      <p class="lede">Save pairings and every setting, all paddle profiles included, to a file. Restore it here after a factory erase, or onto another puck to make a clone that your controllers connect to with <strong>no re-pairing</strong>.</p>
+      <p class="lede">Save pairings, mappings and paddle profiles to a file. RF settings, journal and session data stay on this puck. Restore it here after a factory erase, or onto another puck to make a clone that your controllers connect to with <strong>no re-pairing</strong>.</p>
       <div class="row" style="margin:0;flex-wrap:wrap">
         <button id="backupExport" class="primary">Export to file…</button>
         <button id="backupImport">Import from file…</button>
@@ -1516,6 +1559,7 @@ async function openDevice(d){
     // 0x11, and readLizard()'s blocking transferIn would then hang forever -- wedging the status poll the
     // firmware-update gate depends on. So we never send 0x11 until a status blob proves the puck speaks v16.
     lizardLoaded=false;
+    $("#lsDetail").classList.add("hide");
     opkCaps=0; profData=null; profEt=-1; profBuiltEt=-1; lsData=null; lsSlot=-1; lsHist=[]; lsPrev=null; pollTick=0;
     startPolling();
     // GitHub releases are PUCK firmware; skip the fetch for a dongle (it flashes via the local-file card).
@@ -2011,7 +2055,7 @@ async function exportBackup(){
     const backup=buildBackup(lastP, bp, prof);
     downloadBackup(backup);
     const n=backup.bonds.filter(b=>b.used).length;
-    log("exported backup — "+n+" bonded controller slot(s) + all settings"+(prof?" + all paddle profiles":""));
+    log("exported backup — "+n+" bonded controller slot(s) + settings"+(prof?" + all paddle profiles":""));
     toast("Backup saved");
   } finally { backupBusy=false; }
 }
@@ -2021,7 +2065,7 @@ async function importBackup(file){
   catch(e){ log("import: not valid JSON"); return; }
   if(obj.magic!=="openpuck-backup" || !obj.bonds || !obj.config){ log("import: unrecognized backup file"); return; }
   const bondedN=obj.bonds.filter(b=>b.used).length;
-  if(!confirm("Restore this backup onto the CONNECTED puck (serial "+(dev.serialNumber||"?")+")?\n\nMake sure this is the TARGET puck, not the one you exported from — the panel only talks to the puck you last connected.\n\nThis OVERWRITES its "+bondedN+" controller pairing(s) and ALL settings, then reboots it.\n\nResult: any controller paired to the original puck will connect to this one with no re-pairing.")) return;
+  if(!confirm("Restore this backup onto the CONNECTED puck (serial "+(dev.serialNumber||"?")+")?\n\nMake sure this is the TARGET puck, not the one you exported from — the panel only talks to the puck you last connected.\n\nThis OVERWRITES its "+bondedN+" controller pairing(s) and backed-up settings, then reboots it.\n\nResult: any controller paired to the original puck will connect to this one with no re-pairing.")) return;
   log("importing onto puck "+(dev.serialNumber||"?"));
   backupBusy=true; await waitIdle();
   // Blocking progress modal (same surface the firmware updater uses): covers the page so nothing else can be
@@ -2559,13 +2603,179 @@ function parseStats(f){
   if(!f || f[0]!==1 || f.length<110) return null;
   const d={ch:f[1], flags:f[2], futile:f[3], recent:f[4], since:u32(f,5), slots:[], moves:[]};
   for(let k=0;k<4;k++){ const b=9+k*25;
-    d.slots.push({bonded:!!(f[b]&1), up:!!(f[b]&2), rssi:f[b+1], conn60:f[b+2], st60:u16(f,b+3), fz60:u16(f,b+5),
+    d.slots.push({lastEngine:((f[b]>>2)&7)-1,bonded:!!(f[b]&1), up:!!(f[b]&2), rssi:f[b+1], conn60:f[b+2], st60:u16(f,b+3), fz60:u16(f,b+5),
       worst60:u16(f,b+7), deliv:u16(f,b+9), totSt:u32(f,b+11), totFz:u32(f,b+15), totConn:u32(f,b+19), totWorst:u16(f,b+23)}); }
   for(let i=0;i<f[109] && 110+i*11+11<=f.length;i++){ const b=110+i*11;
     d.moves.push({age:u16(f,b), from:f[b+2], to:f[b+3], cause:f[b+4]&0x7f, ok:!!(f[b+4]&0x80),
       before:u16(f,b+5), beforeConn:f[b+7], after:u16(f,b+8), afterConn:f[b+10]}); }
+  if(f.length>=252){
+    d.extended=true;
+    const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
+    for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
+    if(f.length>=253) d.engine=f[252];
+    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4 || f[230]===5) && d.engine!=null)) && f[231]<4)
+      d.saved={independent:f[230]===5,slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
+        st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
+  }
   return d;
 }
+const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed polling","D · Link3 asynchronous"];
+function engineText(e,independent=false){
+  if(independent && (e&3)===3){
+    if(e&8) return "D · hardware fault, retrying D";
+    if(e&16) return "D · paused or searching for the controller";
+    return (e&32)?"D · input received":"D · waiting for controller input";
+  }
+  if(e==null) return "Earlier firmware";
+  const name=engineNames[e&3]||"Unknown mode";
+  if(e&8) return name+" · fell back to A for this boot";
+  if(e&16) return name+" · using A until fresh input returns";
+  if(!(e&3)) return name;
+  if((e&64) && (e&4) && !(e&32)) return name+" · awaiting first input reply";
+  return name+((e&4)?" · ran":" · has not run");
+}
+function traceText(f,strict=false){
+  if(!f || !((f.length===88 && f[0]===1) || (f.length===104 && f[0]===2) || (f.length===136 && f[0]===3)) || f[1]>8) return "Session detail unavailable.";
+  const ms=n=>n+(n===65535?"+":"")+" ms";
+  const count=n=>n===255?"255+":String(n);
+  const lines=[f[6]?"USB report queue · longest interval "+ms(u16(f,2))+" · "+u16(f,4)+" gaps ≥100 ms":"No Switch reports observed."];
+  if(f[0]>=2){
+    const cycles=(f[0]===3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i)), total=cycles.reduce((a,b)=>a+b,0);
+    const shares=cycles.map((n,i)=>{
+      const pct=100*n/total;
+      const share=!n?"0":n===total?"100":pct<0.1?"<0.1":pct>99.9?">99.9":pct.toFixed(1);
+      return "ABCD"[i]+" "+share+"% ("+n+")";
+    });
+    lines.unshift(total?"Poll cycles · "+shares.join(" · ")+"\n"+(strict?"D recovery attempts":"Temporary recoveries")+" · "+u32(f,100):"No poll counts recorded.");
+  }
+  if(f[0]===3 && (u32(f,104)||u32(f,132))){
+    const n=u32(f,116);
+    lines.push("Link3 · "+u32(f,108)+" late starts · worst slip "+u32(f,112)+" µs · "+u32(f,132)+" hardware faults");
+    lines.push((n?"Newest RF sample to USB queue · "+u32(f,120)+" µs mean · "+u32(f,124)+" µs max · "+n+" samples":"No Link3 USB samples")+
+      " · "+u32(f,128)+" button queue overflows");
+  }
+  if(f[1]) lines.push("Recent input gaps ≥100 ms, newest first");
+  for(let i=0;i<f[1];i++){
+    const b=8+10*i;
+    lines.push("At "+u32(f,b)+" s · "+ms(u16(f,b+4))+" · Ch "+f[b+6]+
+      (f[b+7]?" · −"+f[b+7]+" dBm":"")+" · "+count(f[b+8])+" missed · "+count(f[b+9])+" stale");
+  }
+  return lines.join("\n");
+}
+async function readLinkStats(){
+  await send([0x29]);
+  const d=parseStats(await readFrame(0xB5,110));
+  if(d?.saved?.engine!=null){
+    await send([0x2B]);
+    const f=await readFrame(0xB6,88);
+    d.saved.trace=traceText(f,d.saved.independent && (d.saved.engine&3)===3);
+    if(((f?.length===104 && f[0]===2) || (f?.length===136 && f[0]===3)) && f[1]<=8){
+      d.saved.cycles=(f[0]===3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i));
+      d.saved.recoveries=u32(f,100);
+      d.saved.usbMax=f[6]?u16(f,2):null;
+    }
+  }
+  return d;
+}
+function gapText(total,g){
+  const missed=Math.max(0,total-g.hop-g.late-g.stale);
+  return ["Missed replies "+missed, "Stale replies "+g.stale, "Polling pauses "+g.late,
+    "Channel changes "+g.hop, "Long gaps (≥2.5 s) "+g.long].join(" · ");
+}
+function showLinkDetails(d,s){
+  $("#lsDetail").classList.toggle("hide",!d.extended);
+  if(!d.extended) return;
+  $("#lsGaps").textContent=gapText(s.totSt,s.gaps);
+  const button=$("#lsAdaptive"), enabled=!!(d.flags&16);
+  button.classList.toggle("active",enabled);
+  button.setAttribute("aria-checked",String(enabled));
+  button.textContent=enabled?"on":"off";
+  $("#lsEngineBox").classList.toggle("hide",d.engine==null);
+  if(d.engine!=null){
+    const supportsD=!!(d.engine&128);
+    $("#lsLink3").disabled=$("#lsLink3").hidden=!supportsD;
+    $("#lsDInfo").classList.toggle("hide",!supportsD);
+    const mode=d.engine&3, r2=!!(d.flags&32), strict=r2 && mode===3;
+    $("#lsRecoveryNote").textContent=mode===3?
+      (strict?"D stays on during signal loss and reconnects automatically. All saved pairings are kept. Turn on one controller at a time. A hardware fault pauses D for a retry. Choose A manually for troubleshooting.":"This earlier build requires exactly one saved pairing for D. Multiple pairings force A. After a dropout it can switch to A."):
+      mode?"After eight missed polls B and C may return to A. Check the saved session for actual usage.":"A uses software polling.";
+    const sel=$("#lsEngine");
+    if(!sel.disabled) sel.value=String(d.engine&3);
+    const bonds=d.slots.filter(s=>s.bonded).length;
+    const checks=[
+      [lastP?.[1]===4,"Switch Pro + gyro","Select Switch Pro + gyro"],
+      [lastP?.[22]===1,"Remember last mode on","Turn on Remember last mode"],
+      [bonds>0 && (strict || mode===0 || bonds===1),bonds+" pairing"+(bonds===1?"":"s")+(strict?" · D supported":""),bonds?"Multiple pairings · A only":"Pair a controller"],
+      [!enabled,"Hitch moves off","Hitch moves on"]
+    ];
+    $("#lsSetup").innerHTML=checks.map(([ok,yes,no])=>'<span class="chip '+(ok?"ok":"warn")+'">'+(ok?yes:no)+'</span>').join("");
+    const recent=d.slots.map((x,k)=>x.up && x.lastEngine>=0 && x.lastEngine<4?"Controller "+(k+1)+" · last input on "+("ABCD"[x.lastEngine]):"").filter(Boolean);
+    $("#lsEngineState").textContent="Current boot · "+engineText(d.engine,r2)+
+      (mode && bonds>1 && !strict?" · Multiple pairings force A.":"")+
+      (r2 && recent.length?" · "+recent.join(" · "):"");
+  }
+  const saved=d.saved;
+  const actual=$("#lsActual"), counts=saved?.cycles, total=counts?.reduce((a,b)=>a+b,0)||0;
+  actual.classList.toggle("hide",!total);
+  actual.textContent="";
+  if(total){
+    const mode=saved.engine&3;
+    const share=n=>n===total?"100%":100*n/total<0.1?"<0.1%":100*n/total>99.9?">99.9%":(100*n/total).toFixed(1)+"%";
+    const ran=counts.map((n,i)=>n?("ABCD"[i]+" "+share(n)):"").filter(Boolean);
+    actual.textContent="Selected "+("ABCD"[mode])+"  ·  Recorded polls "+ran.join(" / ")+
+      (!counts[mode]?"  ·  Selected mode never ran":"");
+    actual.style.color=counts[mode]===total && !(saved.engine&8)?"var(--acc)":"#f6bd65";
+  }
+  $("#lsTrace").textContent=saved?.trace||"";
+  $("#lsSavedInfo").textContent=saved?
+    [engineText(saved.engine,saved.independent), "Controller "+(saved.slot+1), fmtMins(saved.seconds)+" connected", "ended on Ch "+saved.ch,
+      "hitch moves "+(saved.adaptive?"on":"off"), "Stutters "+saved.st, "Freezes "+saved.fz,
+      saved.worst?"Longest stutter "+saved.worst+" ms":""].filter(Boolean).join(" · "):
+    "No session saved yet.";
+  $("#lsSavedGaps").textContent=saved?gapText(saved.st,saved.gaps):"";
+  $("#lsCopySession").classList.toggle("hide",!saved);
+  updateSwitchImport(saved);
+}
+$("#lsCopySession").onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText([$("#lsActual"),$("#lsSavedInfo"),$("#lsSavedGaps"),$("#lsTrace")].map(e=>e.textContent).filter(Boolean).join("\n"));
+    toast("Session copied");
+  }catch(e){ toast("Select and copy the session text instead",true); }
+};
+$("#lsEngine").onchange=async()=>{
+  const sel=$("#lsEngine"), wanted=Number(sel.value);
+  if(lsData?.engine==null || !dev || isDongle || backupBusy || rfBusy || rfBuilderActive){
+    sel.value=String((lsData?.engine||0)&3);
+    return;
+  }
+  sel.disabled=true;
+  try{
+    const d=await xchg(async()=>{
+      await send([0x02,103,wanted]);
+      if(!await readBlob()) return null;
+      return readLinkStats();
+    });
+    if(d) applyStats(d);
+    if(d?.engine!=null && (d.engine&3)===wanted) toast("Polling mode updated");
+    else toast("Could not confirm polling mode",true);
+  }catch(e){ toast("Could not confirm polling mode",true); }
+  finally{ sel.disabled=false; sel.value=String((lsData?.engine||0)&3); }
+};
+$("#lsAdaptive").onclick=async()=>{
+  if(!lsData?.extended || !dev || isDongle || backupBusy || rfBusy || rfBuilderActive) return;
+  const button=$("#lsAdaptive"), wanted=!(lsData.flags&16);
+  button.disabled=true;
+  try{
+    const d=await xchg(async()=>{
+      await send([0x02,102,Number(wanted)]);
+      if(!await readBlob()) return null;
+      return readLinkStats();
+    });
+    if(d) applyStats(d);
+    if(d?.extended && !!(d.flags&16)===wanted) toast("Channel setting updated");
+    else toast("Could not confirm the setting",true);
+  }finally{ button.disabled=false; }
+};
 // per connected minute; null until there's enough connected time to mean anything
 const perMin=(n,sec)=>sec>=10 ? n*60/sec : null;
 const fmtRate=r=>r==null?"—":(r<10?r.toFixed(1):String(Math.round(r)));
@@ -2617,10 +2827,11 @@ function applyStats(d){
   for(const h of lsHist){ const i=B-1-Math.floor((now-h.t)/10000); if(i>=0&&i<B) bars[i]+=h.n; }
   const mx=Math.max(3,...bars);
   sp.innerHTML=bars.map(n=>'<i class="'+(n===0?"z":n>=5?"hi":"")+'" style="height:'+(n?Math.max(8,Math.round(n*100/mx)):4)+'%" title="'+n+' stutter'+(n===1?"":"s")+'"></i>').join("");
+  showLinkDetails(d,s);
   // policy chips
   const chips=[];
-  chips.push((d.flags&8)?['ok',"Automatic channel moves on"]:['warn',"Automatic channel moves off"]);
-  if(d.flags&8) chips.push((d.flags&1)?['ok',"Stutter-aware moves: watching"]:['',"Stutter-aware moves paused (works with one controller connected)"]);
+  chips.push((d.flags&8)?['ok',"Standard recovery on"]:['warn',"Automatic channel moves off"]);
+  if((d.flags&8) && (!d.extended || (d.flags&16))) chips.push((d.flags&1)?['ok',"Stutter-aware moves: watching"]:['',"Stutter-aware moves paused (works with one controller connected)"]);
   if(d.flags&2) chips.push(['warn',"Weak signal: moving channels won't help, so it stays put"]);
   if(d.flags&4) chips.push(['warn',"Moving channel…"]);
   if(d.futile) chips.push(['warn',"Backing off: last "+d.futile+" move"+(d.futile>1?"s":"")+" didn't help"]);
@@ -2645,15 +2856,53 @@ async function resetStats(){
 // ---- saved runs (this browser only) ----
 const RUNS_KEY="opk_ls_runs";
 function loadRuns(){ try{ return JSON.parse(localStorage.getItem(RUNS_KEY))||[]; }catch(e){ return []; } }
-function storeRuns(r){ try{ localStorage.setItem(RUNS_KEY, JSON.stringify(r.slice(0,30))); }catch(e){} }
-function runRow(r){ return [r.label, new Date(r.t).toLocaleDateString(), fmtMins(r.conn), fmtRate(perMin(r.st,r.conn)),
-  fmtRate(perMin(r.fz,r.conn)), r.worst?r.worst+" ms":"—", String(r.moves)]; }
+function storeRuns(r){
+  try{ localStorage.setItem(RUNS_KEY,JSON.stringify(r)); return true; }
+  catch(e){ toast("Browser storage unavailable. Copy the session instead.",true); return false; }
+}
+function updateSwitchImport(s){
+  const button=$("#lsImport"), info=$("#lsImportStatus");
+  button.classList.toggle("hide",!s?.cycles);
+  if(!s?.cycles){
+    info.textContent=(s?.engine&64)?"Waiting for session details. Reconnect if they do not load.":"";
+    return;
+  }
+  const duplicate=loadRuns().some(r=>r.key===JSON.stringify(s));
+  button.disabled=duplicate || !s.seconds;
+  info.textContent=duplicate?"A matching session is already in Compare runs. If you just played again, check that the new shutdown saved.":!s.seconds?"No connected time recorded.":"The comparison uses the saved Switch data, including the mode recorded at shutdown.";
+}
+$("#lsImport").onclick=()=>{
+  const s=lsData?.saved;
+  if(!s?.cycles || !s.seconds) return;
+  const runs=loadRuns(), key=JSON.stringify(s);
+  if(runs.some(r=>r.key===key)) return;
+  if(runs.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
+  const mode=s.engine&3, total=s.cycles.reduce((sum,n)=>sum+n,0);
+  const label="Switch "+("ABCD"[mode]||"?")+" · end Ch "+s.ch+
+    (s.engine&8?(s.independent && mode===3?" · D fault":" · fallback"):s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
+  const pct=total?100*s.cycles[mode]/total:0;
+  const share=pct>99.99 && pct<100?">99.99":pct>0 && pct<0.01?"<0.01":pct.toFixed(2);
+  runs.unshift({key,label,t:Date.now(),conn:s.seconds,st:s.st,fz:s.fz,worst:s.worst,
+    long:s.gaps.long,share:total?("ABCD"[mode]+" "+share+"%"):"—",
+    recoveries:s.recoveries,usbMax:s.usbMax,details:$("#lsSession").innerText.trim()});
+  if(storeRuns(runs)){ renderRuns(); toast("Switch session added to Compare runs"); }
+};
+const runColumns=["Run","Mode share","Connected","Stutters/min","Freezes/min","Longest stutter","Gaps ≥2.5 s","Recoveries","USB max","Moves","Saved"];
+function runRow(r){
+  const rate=n=>!r.conn?"—":n && 60*n/r.conn<0.01?"<0.01":(60*n/r.conn).toFixed(2);
+  return [r.label,r.share||"—",fmtMins(r.conn),rate(r.st),rate(r.fz),
+    r.worst?r.worst+" ms":"—",r.long??"—",r.recoveries??"—",
+    r.usbMax!=null?r.usbMax+(r.usbMax===65535?"+":"")+" ms":"—",r.moves??"—",new Date(r.t).toLocaleString()];
+}
 function renderRuns(){
   const runs=loadRuns(), tb=$("#lsRuns");
   tb.innerHTML = runs.length ? runs.map((r,i)=>'<tr>'+runRow(r).map((c,j)=>'<td'+(j===3?' style="color:var(--fg);font-weight:600"':'')+'>'+escHtml(c)+'</td>').join("")
     +'<td><button data-del="'+i+'" title="Delete this run" aria-label="Delete run '+escHtml(r.label)+'">✕</button></td></tr>').join("")
-    : '<tr><td class="empty" colspan="8">No saved runs yet.</td></tr>';
-  tb.querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>{ const r=loadRuns(); r.splice(+b.dataset.del,1); storeRuns(r); renderRuns(); });
+    : '<tr><td class="empty" colspan="'+(runColumns.length+1)+'">No saved runs yet.</td></tr>';
+  tb.querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>{
+    const r=loadRuns(); r.splice(+b.dataset.del,1); if(storeRuns(r)) renderRuns();
+  });
+  updateSwitchImport(lsData?.saved);
 }
 $("#lsSave").onclick=()=>{
   if(!lsData) return;
@@ -2661,14 +2910,16 @@ $("#lsSave").onclick=()=>{
   if(!s || s.totConn<60){ toast("Play at least a minute first",true); return; }
   const label=($("#lsLabel").value.trim()) || ("Run "+(loadRuns().length+1));
   const r=loadRuns();
-  r.unshift({label, t:Date.now(), conn:s.totConn, st:s.totSt, fz:s.totFz, worst:s.totWorst, moves:lsData.moves.length,
+  if(r.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
+  r.unshift({label, t:Date.now(), long:s.gaps?.long, conn:s.totConn, st:s.totSt, fz:s.totFz, worst:s.totWorst, moves:lsData.moves.length,
     build:($("#stBuild")?$("#stBuild").textContent:"")});
-  storeRuns(r); renderRuns(); toast("Run saved");
+  if(storeRuns(r)){ renderRuns(); toast("Live counters saved"); }
 };
 $("#lsCopy").onclick=async()=>{
   const runs=loadRuns(); if(!runs.length){ toast("No saved runs to copy",true); return; }
-  const head=["Run","Date","Connected","Stutters/min","Freezes/min","Longest gap","Moves","Build"];
-  const txt=[head.join("\t"), ...runs.map(r=>[...runRow(r), r.build||""].join("\t"))].join("\n");
+  const head=[...runColumns,"Seconds","Stutters","Freezes","Build","Session details"];
+  const cell=v=>String(v).replace(/[\t\r\n]+/g," ").replace(/^(?=\s*[=+@-])/,"'");
+  const txt=[head.join("\t"), ...runs.map(r=>[...runRow(r),r.conn,r.st,r.fz,r.build||"",r.details||""].map(cell).join("\t"))].join("\n");
   try{ await navigator.clipboard.writeText(txt); toast("Copied — paste into a message or sheet"); }
   catch(e){ log("copy failed — runs:\n"+txt); toast("Copy blocked — table written to the log",true); }
 };
@@ -2721,7 +2972,7 @@ async function opkPollExtras(){
   // applyBlob may have just started the lizard-map load or an RF status read; one reader at a time
   if(lizardBusy||rfBusy) return;
   if((opkCaps&CAP_STATS) && pollTick%3===0){
-    await send([0x29]); const d=parseStats(await readFrame(0xB5,110)); if(d) applyStats(d);
+    const d=await readLinkStats(); if(d) applyStats(d);
   }
   if((opkCaps&CAP_PROFILES) && (!profData || pollTick%8===4)){
     await send([0x26]); const d=await readProfiles(); if(d){ profData=d; renderProfiles(); }
