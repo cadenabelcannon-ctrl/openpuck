@@ -530,12 +530,13 @@
           <p class="note" id="lsEngineState"></p>
           <div id="lsDInfo" class="hide" style="border-left:3px solid var(--acc);padding-left:14px;margin:12px 0">
             <strong>D · Link3 experiment</strong>
-            <p class="note" style="margin:5px 0">The radio listens while the puck services USB reports. D keeps the latest motion sample and queues up to four button changes. Compare with C under the same conditions.</p>
+            <p class="note" style="margin:5px 0">The radio listens while the puck services USB reports. D keeps the latest motion sample and queues up to four button changes. Use the saved poll counts below to verify the test.</p>
           </div>
-          <p class="note">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B, C and D need a single bond and an established Switch Pro link. <span id="lsRecoveryNote"></span></p>
+          <p class="note">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B and C require one saved pairing and a live Switch Pro link. <span id="lsRecoveryNote"></span></p>
         </div>
         <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
         <div id="lsSession">
+          <div id="lsActual" class="hide" style="font-weight:650;margin-top:10px;padding:10px 14px;border-radius:8px;background:var(--bg);border-left:3px solid currentColor"></div>
           <div id="lsSavedInfo" style="line-height:1.55;margin-top:8px"></div>
           <div id="lsSavedGaps" class="note"></div>
           <div id="lsTrace" class="note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
@@ -2602,7 +2603,7 @@ function parseStats(f){
   if(!f || f[0]!==1 || f.length<110) return null;
   const d={ch:f[1], flags:f[2], futile:f[3], recent:f[4], since:u32(f,5), slots:[], moves:[]};
   for(let k=0;k<4;k++){ const b=9+k*25;
-    d.slots.push({bonded:!!(f[b]&1), up:!!(f[b]&2), rssi:f[b+1], conn60:f[b+2], st60:u16(f,b+3), fz60:u16(f,b+5),
+    d.slots.push({lastEngine:((f[b]>>2)&7)-1,bonded:!!(f[b]&1), up:!!(f[b]&2), rssi:f[b+1], conn60:f[b+2], st60:u16(f,b+3), fz60:u16(f,b+5),
       worst60:u16(f,b+7), deliv:u16(f,b+9), totSt:u32(f,b+11), totFz:u32(f,b+15), totConn:u32(f,b+19), totWorst:u16(f,b+23)}); }
   for(let i=0;i<f[109] && 110+i*11+11<=f.length;i++){ const b=110+i*11;
     d.moves.push({age:u16(f,b), from:f[b+2], to:f[b+3], cause:f[b+4]&0x7f, ok:!!(f[b+4]&0x80),
@@ -2612,14 +2613,19 @@ function parseStats(f){
     const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
     for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
     if(f.length>=253) d.engine=f[252];
-    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4) && d.engine!=null)) && f[231]<4)
-      d.saved={slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
+    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4 || f[230]===5) && d.engine!=null)) && f[231]<4)
+      d.saved={independent:f[230]===5,slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
         st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
   }
   return d;
 }
 const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed polling","D · Link3 asynchronous"];
-function engineText(e){
+function engineText(e,independent=false){
+  if(independent && (e&3)===3){
+    if(e&8) return "D · hardware fault, retrying D";
+    if(e&16) return "D · paused or searching for the controller";
+    return (e&32)?"D · input received":"D · waiting for controller input";
+  }
   if(e==null) return "Earlier firmware";
   const name=engineNames[e&3]||"Unknown mode";
   if(e&8) return name+" · fell back to A for this boot";
@@ -2628,7 +2634,7 @@ function engineText(e){
   if((e&64) && (e&4) && !(e&32)) return name+" · awaiting first input reply";
   return name+((e&4)?" · ran":" · has not run");
 }
-function traceText(f){
+function traceText(f,strict=false){
   if(!f || !((f.length===88 && f[0]===1) || (f.length===104 && f[0]===2) || (f.length===136 && f[0]===3)) || f[1]>8) return "Session detail unavailable.";
   const ms=n=>n+(n===65535?"+":"")+" ms";
   const count=n=>n===255?"255+":String(n);
@@ -2640,7 +2646,7 @@ function traceText(f){
       const share=!n?"0":n===total?"100":pct<0.1?"<0.1":pct>99.9?">99.9":pct.toFixed(1);
       return "ABCD"[i]+" "+share+"% ("+n+")";
     });
-    lines.unshift(total?"Poll cycles · "+shares.join(" · ")+"\nTemporary recoveries · "+u32(f,100):"No poll counts recorded.");
+    lines.unshift(total?"Poll cycles · "+shares.join(" · ")+"\n"+(strict?"D recovery attempts":"Temporary recoveries")+" · "+u32(f,100):"No poll counts recorded.");
   }
   if(f[0]===3 && (u32(f,104)||u32(f,132))){
     const n=u32(f,116);
@@ -2662,7 +2668,7 @@ async function readLinkStats(){
   if(d?.saved?.engine!=null){
     await send([0x2B]);
     const f=await readFrame(0xB6,88);
-    d.saved.trace=traceText(f);
+    d.saved.trace=traceText(f,d.saved.independent && (d.saved.engine&3)===3);
     if(((f?.length===104 && f[0]===2) || (f?.length===136 && f[0]===3)) && f[1]<=8){
       d.saved.cycles=(f[0]===3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i));
       d.saved.recoveries=u32(f,100);
@@ -2689,28 +2695,40 @@ function showLinkDetails(d,s){
     const supportsD=!!(d.engine&128);
     $("#lsLink3").disabled=$("#lsLink3").hidden=!supportsD;
     $("#lsDInfo").classList.toggle("hide",!supportsD);
-    $("#lsRecoveryNote").textContent=(d.engine&3)===3?
-      "After eight misses on a working link, D resumes after three consecutive fresh reports on A. A stays on after a failed start, a hardware fault, or three such dropouts within one second. Restart or change modes to retry.":
-      (d.engine&64)?
-      "After B or C has worked, eight missed input requests switch to A. Fresh input on A resumes the test. In Link2 R2, B or C must get a reply within eight attempts each time it starts or resumes. Otherwise A stays on until restart or a mode change. Hardware faults also trigger this fallback.":
-      "After eight cycles without input replies the puck returns to A until restarted or the mode changes.";
+    const mode=d.engine&3, r2=!!(d.flags&32), strict=r2 && mode===3;
+    $("#lsRecoveryNote").textContent=mode===3?
+      (strict?"D stays on during signal loss and reconnects automatically. All saved pairings are kept. Turn on one controller at a time. A hardware fault pauses D for a retry. Choose A manually for troubleshooting.":"This earlier build requires exactly one saved pairing for D. Multiple pairings force A. After a dropout it can switch to A."):
+      mode?"After eight missed polls B and C may return to A. Check the saved session for actual usage.":"A uses software polling.";
     const sel=$("#lsEngine");
     if(!sel.disabled) sel.value=String(d.engine&3);
     const bonds=d.slots.filter(s=>s.bonded).length;
     const checks=[
       [lastP?.[1]===4,"Switch Pro + gyro","Select Switch Pro + gyro"],
       [lastP?.[22]===1,"Remember last mode on","Turn on Remember last mode"],
-      [bonds===1,"One bond",bonds?"Multiple bonds · A only":"Pair a controller"],
+      [bonds>0 && (strict || mode===0 || bonds===1),bonds+" pairing"+(bonds===1?"":"s")+(strict?" · D supported":""),bonds?"Multiple pairings · A only":"Pair a controller"],
       [!enabled,"Hitch moves off","Hitch moves on"]
     ];
     $("#lsSetup").innerHTML=checks.map(([ok,yes,no])=>'<span class="chip '+(ok?"ok":"warn")+'">'+(ok?yes:no)+'</span>').join("");
-    $("#lsEngineState").textContent="Current connection · "+engineText(d.engine)+
-      (bonds>1?" · Multiple bonds detected. Using A.":"");
+    const recent=d.slots.map((x,k)=>x.up && x.lastEngine>=0 && x.lastEngine<4?"Controller "+(k+1)+" · last input on "+("ABCD"[x.lastEngine]):"").filter(Boolean);
+    $("#lsEngineState").textContent="Current boot · "+engineText(d.engine,r2)+
+      (mode && bonds>1 && !strict?" · Multiple pairings force A.":"")+
+      (r2 && recent.length?" · "+recent.join(" · "):"");
   }
   const saved=d.saved;
+  const actual=$("#lsActual"), counts=saved?.cycles, total=counts?.reduce((a,b)=>a+b,0)||0;
+  actual.classList.toggle("hide",!total);
+  actual.textContent="";
+  if(total){
+    const mode=saved.engine&3;
+    const share=n=>n===total?"100%":100*n/total<0.1?"<0.1%":100*n/total>99.9?">99.9%":(100*n/total).toFixed(1)+"%";
+    const ran=counts.map((n,i)=>n?("ABCD"[i]+" "+share(n)):"").filter(Boolean);
+    actual.textContent="Selected "+("ABCD"[mode])+"  ·  Recorded polls "+ran.join(" / ")+
+      (!counts[mode]?"  ·  Selected mode never ran":"");
+    actual.style.color=counts[mode]===total && !(saved.engine&8)?"var(--acc)":"#f6bd65";
+  }
   $("#lsTrace").textContent=saved?.trace||"";
   $("#lsSavedInfo").textContent=saved?
-    [engineText(saved.engine), "Controller "+(saved.slot+1), fmtMins(saved.seconds)+" connected", "ended on Ch "+saved.ch,
+    [engineText(saved.engine,saved.independent), "Controller "+(saved.slot+1), fmtMins(saved.seconds)+" connected", "ended on Ch "+saved.ch,
       "hitch moves "+(saved.adaptive?"on":"off"), "Stutters "+saved.st, "Freezes "+saved.fz,
       saved.worst?"Longest stutter "+saved.worst+" ms":""].filter(Boolean).join(" · "):
     "No session saved yet.";
@@ -2720,7 +2738,7 @@ function showLinkDetails(d,s){
 }
 $("#lsCopySession").onclick=async()=>{
   try{
-    await navigator.clipboard.writeText([$("#lsSavedInfo"),$("#lsSavedGaps"),$("#lsTrace")].map(e=>e.textContent).filter(Boolean).join("\n"));
+    await navigator.clipboard.writeText([$("#lsActual"),$("#lsSavedInfo"),$("#lsSavedGaps"),$("#lsTrace")].map(e=>e.textContent).filter(Boolean).join("\n"));
     toast("Session copied");
   }catch(e){ toast("Select and copy the session text instead",true); }
 };
@@ -2861,7 +2879,7 @@ $("#lsImport").onclick=()=>{
   if(runs.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
   const mode=s.engine&3, total=s.cycles.reduce((sum,n)=>sum+n,0);
   const label="Switch "+("ABCD"[mode]||"?")+" · end Ch "+s.ch+
-    (s.engine&8?" · fallback":s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
+    (s.engine&8?(s.independent && mode===3?" · D fault":" · fallback"):s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
   const pct=total?100*s.cycles[mode]/total:0;
   const share=pct>99.99 && pct<100?">99.99":pct>0 && pct<0.01?"<0.01":pct.toFixed(2);
   runs.unshift({key,label,t:Date.now(),conn:s.seconds,st:s.st,fz:s.fz,worst:s.worst,

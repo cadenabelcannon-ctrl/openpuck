@@ -1,20 +1,19 @@
-# Link3 Switch Pro experiment
+# Link3 R2 for Switch Pro
 
-D tests whether letting USB run while the radio waits for a reply reduces long input freezes. C is the closest control. Both schedule a poll every 4 ms and give it priority over rumble. D also changes how button edges and queued rumble are handled, so a difference tests the whole design.
+Select **D · Link3 asynchronous** on the R2 page. Existing selections survive a normal update. D works with one active controller and up to four saved pairings. Turn on just the controller you want to use. For simultaneous controllers, select A manually. B and C keep their previous eligibility and fallback rules. Other USB modes keep their original behavior.
 
-## Scope
+## Radio ownership and recovery
 
-Select D in the branch configurator under **Connection quality → Switch Pro polling**. Existing preferences survive the upgrade. The default is A. D needs one saved bond, Switch Pro mode, the usual 250 Hz settings and an established connection. Pairing, beacons, channel handoff and multi-controller operation keep their existing paths.
+In Switch Pro mode with D selected, every input request from acquisition through ordinary play, retry and reacquisition uses the asynchronous engine. It searches saved addresses in turn and gives the full 4 ms schedule to the responding controller. After eight missed cycles on a previously working slot it requests a session beacon. After 300 ms without a live slot, polling rotates through saved addresses again. Only the active or currently probed slot needs its beacons. Pairing, channel negotiation, radio stall reset and USB enumeration still use the shared firmware services. Channel changes can pause polling during quiet intervals.
 
-TIMER1 and PPI channels 8 through 11 with group 5 handle timed transmission, one turn to receive, receive cutoff and END timestamps. The main loop owns the DMA buffer for one transaction, services USB through its existing writer, and checks for completion before allowing other radio work. Input, optional retry and optional relay run as separate transactions. A busy USB endpoint can still delay reports. Four digital transitions fit in the queue. Overflow or a 20 ms backlog discards history in favor of current controls.
-
-Eight unsuccessful poll cycles after a working D session hand control to A. Three consecutive fresh reports from that slot allow D another try. A failed start or restart, a peripheral fault or a third fade in the one-second window keeps A active until a mode change or reboot.
+D uses TIMER1, PPI channels 8–11 and group 5. TX launch, RX turnaround, packet timestamps and receive cutoff run in hardware. The main loop services USB between dispatch and completion with one USB writer. A peripheral failure delays the next D attempt by 32 ms, doubling to a 512 ms maximum. An incompatible diagnostic radio configuration pauses D. The existing independent wall-clock timeout bounds a stalled timer transaction. A persistent fault may leave the controller unresponsive. Connect over USB and select A manually if needed.
 
 ## Validation
 
-Run `make check`, `bash tests/link3.sh`, `make build` and `make build-raytac`. The host tests use a C++11 compiler with address and undefined behavior sanitizers. They exercise scheduling, rollover, input buffering, recovery and saved statistics. A register model drives the production poll engine with simulated peripheral events. Hardware timing, controller behavior, antenna performance and Switch USB delivery require physical testing.
+Run `bash tests/link3.sh` with a C++11 compiler and address and undefined behavior sanitizers. Run `make check`, `make build` and `make build-raytac`. The register model injects events into the production poll driver. The dispatch replay runs the production slot selection and completion functions with synthetic replies, a simulated clock, stubbed decoding and no physical radio or console.
 
-1. Back up the puck. Use a Pro Micro with its matching firmware and leave other cloned receivers unplugged. Check Switch Pro + gyro, Remember last mode, one bond and hitch moves off.
-2. In D verify buttons, sticks, paddles, gyro, rumble start and stop, shutdown and reconnect. Compare C and D in equal sessions, keeping dock location, controller position and game fixed. Repeat in reverse order.
-3. After each run hold Steam + Y for two seconds, leave the receiver powered for five more seconds and import the saved session on the computer before the next run. Note perceived freezes separately.
-4. Check the actual cycle shares and hardware faults first. Compare freezes per minute, longest input gap and longest USB queue interval. The RF sample age measures time from the newest received packet to queuing a report. It excludes USB delivery, game processing and display latency. A long queue interval alone cannot identify its cause.
+1. Back up the puck. Leave all saved pairings intact. Use Switch Pro + gyro, Remember last mode, D and hitch moves off. Reconnect and check the pairing count. R1 will still report multiple pairings forcing A.
+2. Confirm the live last-input mode on a computer and check controller inputs on the Switch. Test gyro, rapid taps, paddles, rumble start and stop, shutdown and reconnect. Compare D with manually selected A in equal sessions at the same location. Repeat in reverse order.
+3. At the end of each run hold Steam + Y for two seconds. Leave the puck powered with the controller off for at least five more seconds. Import the saved Switch session on the computer before another run. It covers the current boot or interval since reset.
+4. Verify recorded poll shares and hardware faults. A fresh D-only test should show D 100%. A fault before a primary poll completes does not count as a completed D cycle. Counts begin at the first fresh input. R2 stores summary v5 while preserving v1–4 reads. The saved controller's cycle counts determine the displayed shares. Recovery attempts in D count eight-miss bursts, even when the radio subsequently recovers on its own.
+5. Compare freezes per minute, longest gap, gaps of at least 2.5 seconds, USB queue gaps and what you felt. Sample age ends at the USB queue. It excludes console and display latency. No simulated result establishes wireless performance.

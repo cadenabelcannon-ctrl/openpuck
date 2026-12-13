@@ -605,6 +605,10 @@ static bool webusbSendRfStatus()
 //         Live bit 7 enables D. Summary v4 uses trace v3 with
 //         D cycles, slips, max slip, samples, mean/max age (us),
 //         button queue overflows and hardware faults (all u32).
+//         LSP bit 5 and summary v5 identify independent D.
+//         Slot bits 2..4 store last fresh input mode + 1 (0 = none).
+//         For D, engine bit 3 means retrying a hardware fault,
+//         bit 4 means paused or reacquiring. Trace format stays v3.
 // Little-endian throughout.
 #define WB_PROF_LEN (3u + ET_COUNT + ET_COUNT * PP_COUNT * 4u)
 static uint8_t g_profFrame[2 + WB_PROF_LEN];

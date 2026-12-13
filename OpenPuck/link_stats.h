@@ -66,6 +66,7 @@ struct LinkStatsPolicy {
 #define LSP_AUTO 0x08 // automatic channel moves are enabled at all
 
 #define LSP_ADAPTIVE 0x10
+#define LSP_INDEPENDENT_D 0x20
 #define LS_BASE_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
 // Payload of the 0xB5 frame (see webusb_config.cpp for the wire layout). Returns bytes written, 0 if cap is
 // too small.

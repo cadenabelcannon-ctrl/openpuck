@@ -4161,7 +4161,8 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 {
 	out->channel = g_sessCh;
 	out->flags =
-		(uint8_t)((g_hitchFeeding ? LSP_JUDGING : 0) |
+		(uint8_t)(LSP_INDEPENDENT_D |
+			  (g_hitchFeeding ? LSP_JUDGING : 0) |
 			  (g_hitch.weakSignal() ? LSP_WEAK : 0) |
 			  (g_hitchPending ? LSP_PENDING : 0) |
 			  (g_qos ? LSP_AUTO : 0) |
@@ -4191,6 +4192,14 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 static unsigned long g_slotLastAttemptMs[NSLOT] = {};
 
 static Link3Cycle cycle3;
+static Link3Slots slots3;
+
+static bool strictSwitchPolling()
+{
+	return g_usbMode == MODE_SW_PRO &&
+	       pollMode(cfgExtRead(CFG_EXT_ENGINE)) == POLL_ASYNC;
+}
+
 static bool afterAsync;
 
 bool rfAsyncBusy()
@@ -4213,10 +4222,13 @@ static void finishCycle(uint8_t k, uint8_t ch, PollMode engine, uint32_t seq,
 	g_connPoll++;
 }
 
-static void closeAsync()
+static void closeAsync(bool fault = false)
 {
-	finishCycle(cycle3.slot, cycle3.channel, POLL_ASYNC, cycle3.seq,
-		    cycle3.f1, cycle3.recovery);
+	// A failed arm or lost launch is a fault, not evidence of
+	// polling. A retry or relay fault still has a completed poll.
+	if (!fault || cycle3.stage != Link3Stage::Poll)
+		finishCycle(cycle3.slot, cycle3.channel, POLL_ASYNC, cycle3.seq,
+			    cycle3.f1, cycle3.recovery);
 	cycle3.stage = Link3Stage::Idle;
 	// Give beacons, flash and channel policy one maintenance pass
 	// even when a late retry already consumed the whole period.
@@ -4228,7 +4240,7 @@ static void startAsyncPoll()
 	static const uint8_t e3 = 0xe3;
 	if (!pollAsyncArm(cycle3, &e3, 1)) {
 		link3Fault(cycle3.slot);
-		closeAsync();
+		closeAsync(true);
 	}
 }
 
@@ -4240,9 +4252,12 @@ void rfAsyncService()
 	auto &c = cycle3;
 	const uint8_t k = c.slot;
 	const bool relay = c.stage == Link3Stage::Relay;
-	if (r.fault)
+	if (r.fault) {
 		link3Fault(k);
-	if (c.stage == Link3Stage::Poll && !r.fault) {
+		closeAsync(true);
+		return;
+	}
+	if (c.stage == Link3Stage::Poll) {
 		g_lastPollUs = r.launchUs;
 		link3Launch(k, r.slipUs);
 	}
@@ -4260,15 +4275,20 @@ void rfAsyncService()
 		closeAsync();
 		return;
 	}
-	if (c.retry(got, millis() - g_connReplyMs[k] < 300u,
-		    pollEngineRoom(1650u))) {
+	const bool live = !g_slotPoweredOff[k] && g_connReplyMs[k] &&
+			  millis() - g_connReplyMs[k] < 300u;
+	if (c.retry(got, live, pollEngineRoom(1650u))) {
 		startAsyncPoll();
 		return;
 	}
 	if (got)
 		++g_chF1[0];
 	c.recovery = pollEngineFinish(k, g_stF1[k] != before);
-	if (!g_slotPoweredOff[k] && pollEngineRoom(1050u)) {
+	// Expedite session advertisement after a burst. Preserve the
+	// 4 ms schedule and leave room for retries while reacquiring.
+	if (c.recovery)
+		g_lastSessBeacon = millis() - 25u;
+	if (live && pollEngineRoom(1050u)) {
 		rfConnQueueHapticRelay();
 		uint8_t payload[RELAY_FRAME_SIZE];
 		const uint8_t len = rfTakeRelay(payload, true);
@@ -4285,8 +4305,8 @@ void rfAsyncService()
 	closeAsync();
 }
 
-// Drive the connected-mode sequence. The cycle gate fires once per g_pollUs (250 Hz); each fire
-// polls EVERY warm slot back-to-back so all bonded controllers run at full rate regardless of count.
+// A/B/C service warm slots back-to-back. D reserves the DMA buffer for
+// one controller and returns before the multi-controller loop.
 // "Cold" means the slot WAS connected but has been silent for > SLOT_COLD_MS; slots that have never
 // replied stay warm so new controllers can connect at any time after boot. Cold slots retry every
 // SLOT_COLD_RETRY_MS.
@@ -4294,24 +4314,27 @@ static void rfConnStep()
 {
 	int firstUsed = -1;
 	unsigned bonds = 0;
+	uint8_t saved = 0;
 	for (int k = 0; k < NSLOT; k++)
 		if (g_slot[k].used) {
 			if (!bonds)
 				firstUsed = k;
+			saved |= 1u << k;
 			++bonds;
 		}
 	if (firstUsed < 0) {
-		pollEngineSelect(false);
+		pollEngineSelect(false, g_usbMode == MODE_SW_PRO);
 		g_curSlot = -1;
 		return;
 	}
 
 	uint8_t ch = g_sessCh;
+	const bool strict = strictSwitchPolling();
 	// announce HOST AWAKE: E7 00 00, a few times. The real puck does NOT do this (the controller streams F1 to a
 	// bare E3 with no E7) -- skipped unless g_e7announce ('n') re-enables the legacy handshake.
 	if (g_connSt == 0) {
 		g_curSlot = firstUsed;
-		if (g_e7announce) {
+		if (g_e7announce && !strict) {
 			uint8_t p[3] = { 0xE7, 0x00, g_e7b };
 			rfConnTx(ch, 0x01, p, 3);
 			if (++g_connStep >= 4) {
@@ -4328,23 +4351,23 @@ static void rfConnStep()
 		return;
 	}
 
-	// Cycle gate: fires once per g_pollUs (250 Hz). On each fire we poll EVERY warm slot
-	// back-to-back so all bonded controllers run at full rate -- the real puck services all
-	// controllers per cycle. Polling one-slot-per-call instead tied the per-slot rate to the
-	// loop frequency AND split it across slots, collapsing 2 controllers to ~90 Hz.
 	uint32_t nowUs = micros();
-	const PollMode engine = pollEngineSelect(
-		bonds == 1 && g_usbMode == MODE_SW_PRO && g_rfHost &&
-		g_connReplyMs[firstUsed] &&
+	// Channel transitions require input on the target channel to
+	// confirm the move. D continues there after any quiet dwell.
+	const bool compatible = g_rfHost && g_pollUs == PollPlan::period &&
+				!g_e7announce && !g_pollGet && g_e3mode == 1 &&
+				g_mode == RADIO_MODE_MODE_Ble_2Mbit &&
+				g_pcnf0 == 0x00030008UL &&
+				g_pcnf1 == 0x01040060UL && g_crccnf == 2;
+	const bool legacyEligible =
+		bonds == 1 && g_connReplyMs[firstUsed] &&
 		millis() - g_connReplyMs[firstUsed] < 300u &&
-		!g_slotPoweredOff[firstUsed] && g_pollUs == PollPlan::period &&
-		!g_e7announce && !g_pollGet && g_e3mode == 1 &&
-		!rfJournalBuilderActive() && !g_rfChGroupActive &&
-		!g_ambientSurveyManual && !g_ambientSurveyRunning &&
-		g_rfChHandoffState == RF_CH_IDLE &&
-		g_mode == RADIO_MODE_MODE_Ble_2Mbit &&
-		g_pcnf0 == 0x00030008UL && g_pcnf1 == 0x01040060UL &&
-		g_crccnf == 2);
+		!g_slotPoweredOff[firstUsed] && !rfJournalBuilderActive() &&
+		!g_rfChGroupActive && !g_ambientSurveyManual &&
+		!g_ambientSurveyRunning && g_rfChHandoffState == RF_CH_IDLE;
+	const bool pro = g_usbMode == MODE_SW_PRO;
+	const PollMode engine = pollEngineSelect(
+		pro && compatible && (strict || legacyEligible), pro);
 	if (!pollEngineDue(nowUs - g_lastPollUs))
 		return;
 	{
@@ -4363,6 +4386,25 @@ static void rfConnStep()
 
 	unsigned long nowMs = millis();
 
+	// Return before the blocking multi-controller loop. Starting a
+	// second exchange there would overwrite the first DMA buffer.
+	if (engine == POLL_ASYNC) {
+		uint8_t live = 0;
+		for (int k = 0; k < NSLOT; ++k)
+			if (!g_slotPoweredOff[k] && g_connReplyMs[k] &&
+			    nowMs - g_connReplyMs[k] < 300u)
+				live |= 1u << k;
+		const int k = slots3.pick(saved, live);
+		if (k < 0)
+			return;
+		g_curSlot = k;
+		g_slotLastAttemptMs[k] = nowMs;
+		cycle3.begin(k, ch, g_pollPid[k]++, g_rfHopInputReportSeq[k],
+			     g_stF1[k]);
+		startAsyncPoll();
+		return;
+	}
+
 	// The sequence snapshot spans both transfers. A relay may
 	// return the only fresh input of a cycle, in either order.
 	auto doPoll = [&](int k) {
@@ -4370,11 +4412,6 @@ static void rfConnStep()
 		const uint32_t f1 = g_stF1[k];
 		g_slotLastAttemptMs[k] = nowMs;
 		g_curSlot = k;
-		if (engine == POLL_ASYNC) {
-			cycle3.begin(k, ch, g_pollPid[k]++, seq, f1);
-			startAsyncPoll();
-			return;
-		}
 		// re-assert awake/version every 32 polls (legacy; real puck never sends E7 -- gated by g_e7announce)
 		if (g_e7announce && (g_connPoll & 0x1F) == 0) {
 			uint8_t pa[3] = { 0xE7, 0x00, g_e7b };
@@ -4506,6 +4543,17 @@ void rfLinkTask()
 	// that's powering off isn't immediately re-woken/reconnected.
 	if (g_rfHost && millis() - g_connCooldown > 2500) {
 		bool connNow = anySlotLinkUp();
+		// One discovery RX window per pass while D searches.
+		// Advertising every stored address can occupy a full period.
+		const bool single = strictSwitchPolling() && g_curSlot >= 0;
+		auto advertise = [&](bool discovery) {
+			if (single) {
+				rfHostFrameOnce(g_curSlot, discovery);
+				return;
+			}
+			for (int s = 0; s < NSLOT; ++s)
+				rfHostFrameOnce(s, discovery);
+		};
 		// session keepalive on the clean channel: every loop while connecting (fast), every 25ms once connected
 		// (every-loop beaconing also hammers the session ch and steals reply slots from the poll). The real puck
 		// sends NO E1 on its session channel; gated by g_e1keepalive ('m') so this can be A/B'd on hardware --
@@ -4514,8 +4562,7 @@ void rfLinkTask()
 		    millis() - g_lastSessBeacon >= (connNow ? 25u : 0u)) {
 			g_lastSessBeacon = millis();
 			g_rfCh = g_sessCh;
-			for (int s = 0; s < NSLOT; s++)
-				rfHostFrameOnce(s, false);
+			advertise(false);
 		}
 		// discovery beacon on ch2 (where a searching controller looks): every loop when nothing is
 		// connected (fastest cold-boot/late-joiner connect), every 200ms once ANY controller is linked.
@@ -4526,8 +4573,7 @@ void rfLinkTask()
 		if (millis() - g_lastDisc >= (connNow ? 200u : 0u)) {
 			g_lastDisc = millis();
 			g_rfCh = 2;
-			for (int s = 0; s < NSLOT; s++)
-				rfHostFrameOnce(s, true);
+			advertise(true);
 		}
 	}
 

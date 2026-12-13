@@ -116,9 +116,10 @@ static void rfConfigIdle(uint8_t ch)
 	assert(ch == 52);
 	radio.PACKETPTR = (uintptr_t)rfrx;
 }
+static int expectedSlot = 2;
 static void rfSetAddr(const uint8_t *addr, uint8_t)
 {
-	assert(addr == g_sessBase[2]);
+	assert(addr == g_sessBase[expectedSlot]);
 }
 
 #include "poll_engine.cpp"
@@ -211,7 +212,7 @@ static PollReply replay(PollMode mode, uint32_t when, bool retry = false)
 	ms = 0;
 	startUs = us;
 	sent = false;
-	assert(pollEngineSelect(true) == mode);
+	assert(pollEngineSelect(true, true) == mode);
 	stepping = true;
 	PollReply reply = pollEngineExchange(1, 1200, retry);
 	stepping = false;
@@ -275,7 +276,7 @@ static void synchronous()
 		assert(us - txUs >= 1292 && us - txUs < 1350);
 		stopped = true;
 		assert(replay(mode, 940) == POLL_MISS);
-		assert(pollEngineSelect(true) == POLL_CONTROL);
+		assert(pollEngineSelect(true, true) == POLL_CONTROL);
 		stopped = silent = false;
 	}
 	// Mode B also needs exclusive access to TIMER1 before use.
@@ -284,16 +285,18 @@ static void synchronous()
 	timer.INTENSET = 1;
 	selection = POLL_TURN;
 	pollEngineReset();
-	assert(pollEngineSelect(true) == POLL_CONTROL);
+	assert(pollEngineSelect(true, true) == POLL_CONTROL);
 	assert(!timer.TASKS_START && timer.INTENSET == 1);
 	timer.INTENSET = 0;
 	pollEngineReset();
-	assert(pollEngineSelect(true) == POLL_TURN && timer.TASKS_START);
+	assert(pollEngineSelect(true, true) == POLL_TURN && timer.TASKS_START);
 	selection = POLL_ASYNC;
 	coarse = false;
 	ms = 0;
 	pollEngineReset();
 }
+
+#include "link3_session.h"
 
 int main()
 {
@@ -303,8 +306,8 @@ int main()
 	Link3Cycle c;
 	const uint8_t e3 = 0xe3;
 	at(0xffffffc0);
-	assert(pollEngineSelect(false) == POLL_CONTROL);
-	assert(pollEngineSelect(true) == POLL_ASYNC);
+	assert(pollEngineSelect(false, true) == POLL_ASYNC);
+	assert(pollEngineSelect(true, true) == POLL_ASYNC);
 	uint32_t expected = us + 24;
 	for (unsigned i = 0; i < 40000; i++) {
 		c.begin(2, 52, i, i, i);
@@ -380,12 +383,30 @@ int main()
 	ms += 7;
 	assert(pollAsyncRead(r) && r.fault);
 	clean();
-	assert(pollEngineSelect(true) == POLL_CONTROL);
-	pollEngineReset();
-	assert(pollEngineSelect(true) == POLL_ASYNC);
+	assert(pollEngineSelect(true, true) == POLL_ASYNC);
+	assert((pollEngineStatus() & 8) && !pollEngineDue(40000));
+	ms += 32;
+	assert(pollEngineDue(40000));
 	channels = 1u << 10;
 	assert(!pollAsyncArm(c, &e3, 1));
 	assert(channels == (1u << 10) && !radio.SHORTS);
-	assert(pollEngineSelect(true) == POLL_CONTROL);
+	assert(pollEngineSelect(true, true) == POLL_ASYNC);
+	ms += 63;
+	assert(!pollEngineDue(40000));
+	channels = 0;
+	++ms;
+	assert(pollEngineDue(40000));
+	assert(pollAsyncArm(c, &e3, 1));
+	at(timer.CC[0]);
+	event(timer.EVENTS_COMPARE[0]);
+	at(us + 92);
+	end();
+	at(us + 290);
+	radio.EVENTS_CRCOK = 1;
+	end();
+	assert(pollAsyncRead(r) && !r.fault && r.reply == POLL_RECEIVED);
+	assert(!(pollEngineStatus() & 8));
+	clean();
+	testSwitchSession();
 	puts("Link3 register replay passed");
 }

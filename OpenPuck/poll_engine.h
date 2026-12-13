@@ -2,9 +2,9 @@
 #include "poll_plan.h"
 #include "link3.h"
 
-// Only the steady-state, single-bond Switch Pro path can own the engine.
+// B/C require one bond. D searches all stored Switch Pro slots.
 // Link3 holds the radio across loop iterations until pollAsyncRead completes.
-PollMode pollEngineSelect(bool eligible);
+PollMode pollEngineSelect(bool eligible, bool switchPro);
 bool pollEngineDue(uint32_t elapsedUs);
 bool pollEngineRoom(uint32_t budgetUs);
 bool pollEngineFinish(uint8_t slot, bool replied);

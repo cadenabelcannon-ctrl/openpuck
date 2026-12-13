@@ -296,38 +296,45 @@ static void testAsync()
 	assert(q.push(6, 25006));
 	assert(q.pop(6, 26000) == 6 && !q.count);
 
-	PollHealth h;
-	uint32_t ms = 0xffffff00u;
-	for (int n = 0; n < 3; n++) {
-		h.finish(1, true, true, ms);
-		for (int i = 0; i < 8; ++i)
-			assert(h.finish(1, false, true, ms) ==
-			       (i == 7 && n < 2));
-		if (n == 2)
-			break;
-		h.control(1, true);
-		h.control(1, false);
-		h.control(1, true);
-		h.control(1, true);
-		h.control(2, true);
-		assert(!h.available());
-		h.control(1, true);
-		assert(h.available() && !h.confirmed);
-		ms += 200;
+	Link3Slots slots;
+	assert(slots.pick(0, 0) == -1);
+	for (uint8_t mask = 1; mask < 16; ++mask) {
+		uint8_t visited = 0;
+		for (int n = 0; n < 4; ++n) {
+			int k = slots.pick(mask, 0);
+			assert(k >= 0 && k < 4);
+			visited |= 1u << k;
+		}
+		assert(visited == mask);
+		for (int k = 0; k < 4; ++k)
+			if (mask & (1u << k))
+				assert(slots.pick(mask, 1u << k) == k);
 	}
-	assert(h.fallback);
-	PollHealth stable;
-	for (int i = 0; i < 1000; i++) {
-		stable.finish(2, true, true, i * 1500u);
-		for (int j = 0; j < 8; j++)
-			stable.finish(2, false, true, i * 1500u);
-		for (int j = 0; j < 3; j++)
-			stable.control(2, true);
-		assert(stable.available());
+	Link3Recovery d;
+	for (int n = 0; n < 500; ++n)
+		assert(!d.finish(n % 3, false));
+	for (int n = 0; n < 1000; ++n) {
+		int slot = n % 3;
+		assert(!d.finish(slot, true));
+		assert(!(d.status() & 24));
+		for (int j = 0; j < 250; ++j)
+			assert(d.finish(slot, false) == (j == 7));
+		assert((d.status() & 24) == 16 && d.ready(0));
+	}
+	uint32_t now = 0xfffffff0u;
+	for (unsigned i = 0; i < 20; ++i) {
+		d.fault(now);
+		const uint32_t wait = i < 4 ? 32u << i : 512u;
+		assert(!d.ready(now + wait - 1) && d.ready(now + wait));
+		now += wait;
 	}
 
 	linkStatsReset(0);
 	linkStatsPoll(1, true, true, 1, 18, POLL_ASYNC);
+	LinkStatsPolicy r2 = { 18, LSP_INDEPENDENT_D, 0, 0, 0xe7 };
+	uint8_t live[LS_FRAME_LEN];
+	linkStatsBuildFrame(live, sizeof live, 1, r2);
+	assert(live[2] == 32 && (live[34] >> 2) == 4 && !(live[9] >> 2));
 	link3Launch(1, 27);
 	link3Queued(1, 89);
 	link3Queued(1, 111);

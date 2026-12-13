@@ -54,14 +54,12 @@ struct PollPlan {
 	}
 };
 
+// B/C only. Link3 has its own recovery state.
 struct PollHealth {
 	bool used = false, confirmed = false, fallback = false;
 	uint8_t missed = 0;
 	static const uint8_t none = 0xff;
 	uint8_t recovering = none;
-	uint8_t needFresh = 0, fades = 0;
-	uint32_t firstFadeMs = 0;
-
 	bool available() const
 	{
 		return !fallback && recovering == none;
@@ -69,8 +67,7 @@ struct PollHealth {
 
 	// Count E3 cycles after retries. A relay can independently
 	// return input and must not validate a broken E3 turnaround.
-	bool finish(uint8_t slot, bool replied, bool async = false,
-		    uint32_t nowMs = 0)
+	bool finish(uint8_t slot, bool replied)
 	{
 		if (!available())
 			return false;
@@ -87,19 +84,6 @@ struct PollHealth {
 			fallback = true;
 			return false;
 		}
-		// An intermittently failing engine can alternate one good
-		// reply with a run of misses. Bound that loop in Link3.
-		if (async) {
-			if (!fades || nowMs - firstFadeMs >= 1000u) {
-				firstFadeMs = nowMs;
-				fades = 0;
-			}
-			if (++fades >= 3) {
-				fallback = true;
-				return false;
-			}
-		}
-		needFresh = async ? 3 : 1;
 		recovering = slot;
 		return true;
 	}
@@ -108,13 +92,8 @@ struct PollHealth {
 	{
 		if (slot == none || slot != recovering)
 			return;
-		if (!fresh) {
-			needFresh = fades ? 3 : 1;
-			return;
-		}
-		if (--needFresh == 0) {
-			// A proves the controller is back. The resumed E3 path
-			// must earn its own retry or a failed engine loops forever.
+		if (fresh) {
+			// The resumed path must earn its own retry.
 			confirmed = false;
 			recovering = none;
 		}

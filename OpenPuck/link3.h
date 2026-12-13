@@ -5,6 +5,71 @@
 
 enum class Link3Stage : uint8_t { Idle, Poll, Retry, Relay };
 
+// D serves one active controller. Search every stored pairing at
+// startup and after loss, without probing idle slots during play.
+struct Link3Slots {
+	uint8_t cursor = 0;
+
+	int pick(uint8_t saved, uint8_t live)
+	{
+		const uint8_t candidates = (saved & live) ? saved & live :
+							    saved;
+		for (int i = 0; i < 4; ++i) {
+			uint8_t k = (cursor + i) & 3;
+			if (candidates & (1u << k)) {
+				cursor = live & (1u << k) ? k : (k + 1) & 3;
+				return k;
+			}
+		}
+		return -1;
+	}
+};
+
+// A missing controller and a failed peripheral need different handling.
+// Only a peripheral fault delays the next attempt. Keep the original
+// cadence through air loss and count a burst once per previously live slot.
+struct Link3Recovery {
+	uint8_t misses[4] = {};
+	uint8_t seen = 0, searching = 0;
+	bool used = false, paused = false;
+	uint32_t faultAt = 0, backoff = 0;
+
+	bool ready(uint32_t now) const
+	{
+		return !paused && (!backoff || now - faultAt >= backoff);
+	}
+
+	void fault(uint32_t now)
+	{
+		faultAt = now;
+		backoff = !backoff ? 32u : backoff < 512u ? backoff * 2u : 512u;
+	}
+
+	bool finish(uint8_t slot, bool replied)
+	{
+		const uint8_t bit = 1u << slot;
+		used = true;
+		if (replied) {
+			// A new active slot supersedes the disconnected one.
+			seen = bit;
+			searching = 0;
+			misses[slot] = 0;
+		} else if ((seen & bit) && !(searching & bit) &&
+			   ++misses[slot] == 8) {
+			searching |= bit;
+			return true;
+		}
+		return false;
+	}
+
+	uint8_t status() const
+	{
+		return POLL_ASYNC | 64u | (used ? 4u : 0u) |
+		       (backoff ? 8u : 0u) | (paused || searching ? 16u : 0u) |
+		       (seen ? 32u : 0u);
+	}
+};
+
 struct Link3Window {
 	uint32_t armedMs, launch, deadline;
 
@@ -19,7 +84,7 @@ struct Link3Window {
 		    (int32_t)(now - deadline) >= 0)
 			return Timeout;
 		// The wall clock is independent of TIMER1. Even a dead
-		// timer must hand control back to software polling.
+		// timer must release the transaction for another D attempt.
 		if (wallMs - armedMs >= 6u || (int32_t)(now - deadline) >= 200)
 			return Fault;
 		return Pending;

@@ -14,6 +14,7 @@ constexpr unsigned turn = 8, launch = 9, group = 5;
 constexpr uint32_t turnBit = 1u << turn, launchBit = 1u << launch;
 PollPlan plan;
 PollHealth health;
+Link3Recovery asyncHealth;
 PollMode active;
 bool clockStarted;
 uint32_t lastArmMs;
@@ -107,18 +108,29 @@ void release(bool timed, bool async = false)
 void pollEngineReset()
 {
 	health = PollHealth();
+	asyncHealth = Link3Recovery();
 	plan.valid = false;
 	active = POLL_CONTROL;
 }
 
 uint8_t pollEngineStatus()
 {
-	return health.status(pollMode(cfgExtRead(CFG_EXT_ENGINE)));
+	const PollMode selected = pollMode(cfgExtRead(CFG_EXT_ENGINE));
+	return selected == POLL_ASYNC ? asyncHealth.status() :
+					health.status(selected);
 }
 
-PollMode pollEngineSelect(bool eligible)
+PollMode pollEngineSelect(bool eligible, bool switchPro)
 {
 	const PollMode selected = pollMode(cfgExtRead(CFG_EXT_ENGINE));
+	if (selected == POLL_ASYNC && switchPro) {
+		active = POLL_ASYNC;
+		asyncHealth.paused = !eligible;
+		if (!eligible)
+			plan.valid = false;
+		return active;
+	}
+	eligible = eligible && selected != POLL_ASYNC;
 	active = eligible && health.available() ? selected : POLL_CONTROL;
 	if (active != POLL_CONTROL && !startClock()) {
 		health.fallback = true;
@@ -133,6 +145,8 @@ PollMode pollEngineSelect(bool eligible)
 
 bool pollEngineDue(uint32_t elapsedUs)
 {
+	if (active == POLL_ASYNC && !asyncHealth.ready(millis()))
+		return false;
 	if ((active != POLL_TIMED && active != POLL_ASYNC) || !plan.valid)
 		return elapsedUs >= g_pollUs;
 	// If the hardware clock stalls, the independent loop clock
@@ -145,12 +159,15 @@ bool pollEngineDue(uint32_t elapsedUs)
 
 bool pollEngineRoom(uint32_t budgetUs)
 {
-	return !health.fallback && plan.room(ticks(), budgetUs);
+	if (active == POLL_ASYNC ? asyncHealth.backoff != 0 : health.fallback)
+		return false;
+	return plan.room(ticks(), budgetUs);
 }
 
 bool pollEngineFinish(uint8_t slot, bool replied)
 {
-	return health.finish(slot, replied, active == POLL_ASYNC, millis());
+	return active == POLL_ASYNC ? asyncHealth.finish(slot, replied) :
+				      health.finish(slot, replied);
 }
 
 void pollEngineControl(uint8_t slot, bool fresh)
@@ -250,17 +267,25 @@ uint32_t pollAsyncClock()
 
 bool pollAsyncSelected()
 {
-	return active == POLL_ASYNC;
+	return active == POLL_ASYNC && clockStarted && !asyncHealth.backoff &&
+	       !asyncHealth.paused;
 }
 
 bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 {
-	if (armed3 || !pollAsyncSelected() || health.fallback || !len ||
-	    len > 96 || NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled ||
-	    !resourcesFree(true, true)) {
-		health.fallback = true;
+	if (armed3 || active != POLL_ASYNC || !asyncHealth.ready(millis()))
+		return false;
+	if (!len || len > 96 || c.slot >= 4 ||
+	    NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled ||
+	    !resourcesFree(true, true) || !startClock()) {
+		asyncHealth.fault(millis());
+		plan.valid = false;
 		return false;
 	}
+	// Resume an owned timer after a watchdog timeout. Never clear
+	// the shared time base or change a peripheral owned elsewhere.
+	if (asyncHealth.backoff)
+		NRF_TIMER1->TASKS_START = 1;
 	rfConfigIdle(c.channel);
 	rfSetAddr(g_sessBase[c.slot], g_sessPrefix[c.slot]);
 	rfrx[0] = len;
@@ -335,12 +360,18 @@ bool pollAsyncRead(Link3Result &result)
 	const uint32_t end = NRF_TIMER1->CC[3];
 	// A timer timeout can disable a still-ramping TX. A TX END is
 	// required before classifying a missing reply as ordinary RF loss.
-	if (state == Link3Window::Fault || !NRF_RADIO->EVENTS_END)
-		health.fallback = true;
+	const bool failed = state == Link3Window::Fault ||
+			    !NRF_RADIO->EVENTS_END;
 	release(true, true);
 	__DMB();
 	armed3 = false;
-	result.fault = health.fallback;
+	result.fault = failed || NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled;
+	if (result.fault) {
+		asyncHealth.fault(millis());
+		plan.valid = false;
+	} else {
+		asyncHealth.backoff = 0;
+	}
 	result.slipUs = slip3;
 	result.launchUs = micros() - (ticks() - window3.launch);
 	result.receivedUs = end;

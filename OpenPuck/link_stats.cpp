@@ -17,7 +17,7 @@ struct LsSlot {
 	uint64_t ages;
 	uint32_t lastUsb;
 	uint16_t usbWorst, usbFreezes;
-	uint8_t head, count, lastChannel, lastRssi;
+	uint8_t head, count, lastChannel, lastRssi, lastEngine;
 	bool haveUsb;
 	uint32_t lastReplyMs, lastFreshMs, lastPollMs;
 	bool haveReply, haveFresh, late, handoff;
@@ -189,6 +189,7 @@ bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
 	}
 	s.lastChannel = channel;
 	s.lastRssi = g_linkRssi[slot];
+	s.lastEngine = (uint8_t)mode + 1u;
 	s.lastFreshMs = now;
 	s.haveFresh = true;
 	s.late = s.handoff = false;
@@ -400,7 +401,8 @@ size_t linkStatsBuildFrame(uint8_t *out, size_t cap, uint32_t now,
 		}
 		const bool up = g_slot[k].used && g_connReplyMs[k] &&
 				now - g_connReplyMs[k] < 300u;
-		*q++ = (uint8_t)((g_slot[k].used ? 1 : 0) | (up ? 2 : 0));
+		*q++ = (uint8_t)((g_slot[k].used ? 1 : 0) | (up ? 2 : 0) |
+				 (s.lastEngine << 2));
 		*q++ = g_linkRssi[k];
 		*q++ = conn;
 		q = put16(q, sat16(st));
