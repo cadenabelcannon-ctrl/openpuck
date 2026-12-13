@@ -16,13 +16,31 @@ PollPlan plan;
 PollHealth health;
 PollMode active;
 bool clockStarted;
-uint32_t lastAsyncMs;
+uint32_t lastArmMs;
 
 uint32_t ticks()
 {
 	NRF_TIMER1->TASKS_CAPTURE[1] = 1;
 	return NRF_TIMER1->CC[1];
 }
+
+// micros() either steps by ~977 us or wraps at 2^26 us on this
+// core. Use the full-width timer for sub-ms deadlines, with an
+// independent guard so a stopped TIMER1 cannot wedge the USB loop.
+struct RadioWait {
+	const uint32_t wall = millis();
+	const uint32_t start = ticks();
+
+	bool pending(uint32_t limit) const
+	{
+		if (ticks() - start >= limit)
+			return false;
+		if (millis() - wall < 4u)
+			return true;
+		health.fallback = true;
+		return false;
+	}
+};
 
 bool resourcesFree(bool timed, bool async = false)
 {
@@ -73,9 +91,9 @@ void release(bool timed, bool async = false)
 	if (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled) {
 		NRF_RADIO->EVENTS_DISABLED = 0;
 		NRF_RADIO->TASKS_DISABLE = 1;
-		const uint32_t stop = micros();
+		const RadioWait stop;
 		while (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled &&
-		       (uint32_t)(micros() - stop) < 250u) {
+		       stop.pending(250u)) {
 		}
 		if (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled)
 			health.fallback = true;
@@ -102,7 +120,7 @@ PollMode pollEngineSelect(bool eligible)
 {
 	const PollMode selected = pollMode(cfgExtRead(CFG_EXT_ENGINE));
 	active = eligible && health.available() ? selected : POLL_CONTROL;
-	if ((active == POLL_TIMED || active == POLL_ASYNC) && !startClock()) {
+	if (active != POLL_CONTROL && !startClock()) {
 		health.fallback = true;
 		active = POLL_CONTROL;
 	}
@@ -119,8 +137,7 @@ bool pollEngineDue(uint32_t elapsedUs)
 		return elapsedUs >= g_pollUs;
 	// If the hardware clock stalls, the independent loop clock
 	// must still allow ordinary polls to resume.
-	if (active == POLL_ASYNC ? millis() - lastAsyncMs > 8u :
-				   elapsedUs > 2u * PollPlan::period)
+	if (millis() - lastArmMs > 8u)
 		plan.valid = false;
 	return plan.ready(ticks(), active == POLL_ASYNC ? PollPlan::asyncLead :
 							  PollPlan::lead);
@@ -173,8 +190,9 @@ PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
 	NRF_PPI->FORK[turn].TEP = (uintptr_t)&NRF_PPI->TASKS_CHG[group].DIS;
 	__DMB();
 	NRF_PPI->CHENSET = turnBit;
-	const uint32_t armed = micros();
+	const RadioWait armed;
 	if (timed) {
+		lastArmMs = armed.wall;
 		NRF_PPI->CH[launch].EEP =
 			(uintptr_t)&NRF_TIMER1->EVENTS_COMPARE[0];
 		NRF_PPI->CH[launch].TEP = (uintptr_t)&NRF_RADIO->TASKS_TXEN;
@@ -191,7 +209,7 @@ PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
 	}
 
 	while ((!NRF_RADIO->EVENTS_DISABLED || (NRF_PPI->CHEN & turnBit)) &&
-	       (uint32_t)(micros() - armed) < 900u) {
+	       armed.pending(900u)) {
 	}
 	if (!NRF_RADIO->EVENTS_DISABLED || (NRF_PPI->CHEN & turnBit)) {
 		release(timed);
@@ -199,9 +217,9 @@ PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry)
 		return POLL_MISS;
 	}
 	// END and DISABLED are shared with TX. Only RX asserts a CRC event.
-	const uint32_t listening = micros();
+	const RadioWait listening;
 	while (!NRF_RADIO->EVENTS_CRCOK && !NRF_RADIO->EVENTS_CRCERROR &&
-	       (uint32_t)(micros() - listening) < window) {
+	       listening.pending(window)) {
 	}
 	release(timed);
 	__DMB();
@@ -273,7 +291,7 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	const bool main = c.stage == Link3Stage::Poll;
 	window3.armedMs = millis();
 	if (main)
-		lastAsyncMs = window3.armedMs;
+		lastArmMs = window3.armedMs;
 	const uint32_t mask = __get_PRIMASK();
 	__disable_irq();
 	const uint32_t now = ticks();

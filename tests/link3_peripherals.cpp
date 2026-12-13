@@ -4,20 +4,28 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
-static uint32_t us, ms, channels;
+static uint32_t us, ms, channels, dwtOffset;
+static bool stepping, coarse;
+static PollMode selection = POLL_ASYNC;
+static void advance();
 static uint32_t micros()
 {
-	return us & 0x03ffffffu;
+	advance();
+	if (coarse)
+		return ((uint64_t)us * 1024 / 1000000) * 1000000 / 1024;
+	return (us + dwtOffset) & 0x03ffffffu;
 }
 static uint32_t millis()
 {
+	advance();
 	return ms;
 }
 static uint32_t g_pollUs = 4000;
 static uint8_t cfgExtRead(int)
 {
-	return POLL_ASYNC;
+	return selection;
 }
 static const int CFG_EXT_ENGINE = 4;
 static const int TIMER_BITMODE_BITMODE_32Bit = 3,
@@ -79,7 +87,19 @@ static auto NRF_PPI = &ppi;
 struct TimerModel {
 	uint32_t INTENSET, SHORTS, MODE, PRESCALER, BITMODE, TASKS_CLEAR,
 		TASKS_START;
-	uint32_t CC[4], TASKS_CAPTURE[4], EVENTS_COMPARE[4];
+	uint32_t CC[4], EVENTS_COMPARE[4];
+	struct Capture {
+		uint32_t value;
+		uint32_t *operator&()
+		{
+			return &value;
+		}
+		void operator=(uint32_t v)
+		{
+			value = v;
+			advance();
+		}
+	} TASKS_CAPTURE[4];
 };
 static TimerModel timer;
 static auto NRF_TIMER1 = &timer;
@@ -147,8 +167,138 @@ static void clean()
 		assert(!ppi.CH[i].EEP && !ppi.CH[i].TEP && !ppi.FORK[i].TEP);
 }
 
+// B/C wait inside the driver. Advance the peripherals on clock reads
+// so a boundary can occur between arming TX and seeing its DISABLED.
+static uint32_t startUs, txUs;
+static bool silent, stopped, sent;
+static void advance()
+{
+	if (!stepping)
+		return;
+	++us;
+	assert(us - startUs < 12000);
+	ms = (us - startUs) / 1000u;
+	if (!stopped) {
+		timer.CC[1] = us;
+		if ((channels & (1u << 9)) && timer.CC[0] == us)
+			event(timer.EVENTS_COMPARE[0]);
+	}
+	if (radio.TASKS_DISABLE) {
+		radio.TASKS_DISABLE = 0;
+		radio.STATE = 0;
+	}
+	if (radio.TASKS_TXEN) {
+		radio.TASKS_TXEN = 0;
+		radio.STATE = 1;
+	}
+	if (radio.STATE == 1 && !sent) {
+		sent = true;
+		txUs = us;
+	}
+	if (radio.STATE == 1 && us - txUs == 92)
+		end();
+	if (radio.STATE == 2 && !silent && us - txUs == 382) {
+		radio.EVENTS_CRCOK = 1;
+		end();
+	}
+}
+
+static PollReply replay(PollMode mode, uint32_t when, bool retry = false)
+{
+	selection = mode;
+	pollEngineReset();
+	at(when);
+	ms = 0;
+	startUs = us;
+	sent = false;
+	assert(pollEngineSelect(true) == mode);
+	stepping = true;
+	PollReply reply = pollEngineExchange(1, 1200, retry);
+	stepping = false;
+	clean();
+	return reply;
+}
+
+static void synchronous()
+{
+	unsigned failures = 0;
+	for (auto mode : { POLL_TURN, POLL_TIMED }) {
+		for (unsigned which = 0; which < 3; ++which) {
+			coarse = which == 0;
+			// Isolate the hardware wrap from the DWT wrap.
+			dwtOffset = which == 2 ? 10000u : 0u;
+			// First RTOS tick, DWT wrap and TIMER1 wrap.
+			uint32_t boundary = coarse     ? 977 :
+					    which == 1 ? 1u << 26 :
+							 0u;
+			unsigned misses = 0, latches = 0;
+			for (uint32_t before = 1; before <= 512; ++before) {
+				if (replay(mode, boundary - before) !=
+				    POLL_RECEIVED)
+					++misses;
+				if (pollEngineStatus() & 8u)
+					++latches;
+			}
+			printf("%c %s: %u missed, %u latched / 512 boundary cases\n",
+			       mode == POLL_TURN ? 'B' : 'C',
+			       coarse	  ? "RTOS" :
+			       which == 1 ? "DWT" :
+					    "TIMER1",
+			       misses, latches);
+			failures += misses + latches;
+		}
+	}
+	dwtOffset = 0;
+	assert(!failures);
+	assert(timer.TASKS_START && timer.PRESCALER == 4);
+	// A DWT wrap between two polls must not advance the 4 ms beat.
+	assert(replay(POLL_TIMED, (1u << 26) - 500) == POLL_RECEIVED);
+	const uint32_t target = txUs + PollPlan::period;
+	at(target - 301);
+	ms = 3;
+	assert(!pollEngineDue(0xfc000000u));
+	at(target - 300);
+	assert(pollEngineDue(0xfc000000u));
+	startUs = us;
+	sent = false;
+	stepping = true;
+	assert(pollEngineExchange(3, 1200, false) == POLL_RECEIVED);
+	stepping = false;
+	assert(txUs == target);
+	clean();
+	for (auto mode : { POLL_TURN, POLL_TIMED }) {
+		coarse = true;
+		assert(replay(mode, 940, true) == POLL_RECEIVED);
+		silent = true;
+		assert(replay(mode, 940) == POLL_MISS);
+		assert(!(pollEngineStatus() & 8u));
+		assert(us - txUs >= 1292 && us - txUs < 1350);
+		stopped = true;
+		assert(replay(mode, 940) == POLL_MISS);
+		assert(pollEngineSelect(true) == POLL_CONTROL);
+		stopped = silent = false;
+	}
+	// Mode B also needs exclusive access to TIMER1 before use.
+	clockStarted = false;
+	timer = {};
+	timer.INTENSET = 1;
+	selection = POLL_TURN;
+	pollEngineReset();
+	assert(pollEngineSelect(true) == POLL_CONTROL);
+	assert(!timer.TASKS_START && timer.INTENSET == 1);
+	timer.INTENSET = 0;
+	pollEngineReset();
+	assert(pollEngineSelect(true) == POLL_TURN && timer.TASKS_START);
+	selection = POLL_ASYNC;
+	coarse = false;
+	ms = 0;
+	pollEngineReset();
+}
+
 int main()
 {
+	setbuf(stdout, nullptr);
+	synchronous();
 	Link3Result r;
 	Link3Cycle c;
 	const uint8_t e3 = 0xe3;
