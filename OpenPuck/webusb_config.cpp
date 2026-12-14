@@ -616,9 +616,50 @@ static uint8_t g_statsFrame[2 + LS_FRAME_LEN];
 static uint8_t g_traceFrame[2 + LS_TRACE_LEN];
 static volatile bool g_traceReady;
 static volatile bool l5Ready;
-static uint8_t l5Frame[2 + 2 * link5::reportSize + 12];
-static uint8_t l6Frame[2 + link6::recordSize];
-static volatile bool l6Ready;
+static uint8_t l5Frame[2 + 2 * spectrum::reportSize + 26];
+static uint8_t l6Frame[2 + transport::recordSize];
+#include "radio_memory.h"
+static volatile bool l6Ready, historyReady;
+static uint8_t historyFrame[212];
+static_assert(LS_RECORD_LEN == 602 &&
+		      sizeof historyFrame < CFG_TUD_VENDOR_TX_BUFSIZE,
+	      "archive layout");
+static void handleArchive(const uint8_t *buf)
+{
+	static RadioMemory memory;
+	static uint8_t next;
+	static uint8_t session[LS_RECORD_LEN];
+	auto *out = historyFrame + 4;
+	memset(historyFrame, 0, sizeof historyFrame);
+	historyFrame[0] = 0xb9;
+	historyFrame[1] = 210;
+	uint8_t id = buf[1], part = buf[2];
+	historyFrame[2] = id;
+	historyFrame[3] = part;
+	if (buf[0] == 0x2e && id < 5 && part < 3) {
+		if (readSession(id, session)) {
+			unsigned base = part * 208u;
+			memcpy(out, session + base,
+			       LS_RECORD_LEN - base < 208 ?
+				       LS_RECORD_LEN - base :
+				       208);
+		}
+	} else if (buf[0] == 0x2e && id == 5) {
+		RadioMemory snapshot;
+		radioExport(snapshot);
+		memcpy(out, &snapshot, sizeof snapshot);
+	} else if (buf[0] == 0x2f && id == 5 && part < 4) {
+		if (!part)
+			next = 0;
+		if (part != next)
+			return;
+		memcpy(reinterpret_cast<uint8_t *>(&memory) + 52 * part,
+		       buf + 3, 52);
+		++next;
+		out[0] = part < 3 || radioImport(memory);
+	}
+}
+
 static_assert(sizeof l6Frame < CFG_TUD_VENDOR_TX_BUFSIZE, "Link6 frame");
 static_assert(sizeof l5Frame < CFG_TUD_VENDOR_TX_BUFSIZE, "Link5 frame");
 static volatile bool g_profReady = false, g_statsReady = false;
@@ -711,6 +752,7 @@ static void webusbSofDrain(void)
 	webusbSendReady(g_statsReady, g_statsFrame, sizeof g_statsFrame);
 	webusbSendReady(l5Ready, l5Frame, sizeof l5Frame);
 	webusbSendReady(l6Ready, l6Frame, sizeof l6Frame);
+	webusbSendReady(historyReady, historyFrame, sizeof historyFrame);
 	if (g_traceReady)
 		webusbSendReady(g_traceReady, g_traceFrame,
 				2u + g_traceFrame[1]);
@@ -924,7 +966,7 @@ void webusbPoll()
 			// 0x16 = test rumble (v21); extend this range whenever a new opcode is added, or the
 			// parser drops it as garbage and the handler below never runs.
 			if ((op < 0x01 || op > 0x1A) &&
-			    (op < 0x20 || op > 0x2D)) { // resync: drop one byte
+			    (op < 0x20 || op > 0x2F)) { // resync: drop one byte
 				memmove(buf, buf + 1, --n);
 				continue;
 			}
@@ -952,6 +994,8 @@ void webusbPoll()
 				(op == 0x0A) ? 4 :
 				(op == 0x25) ? 5 :
 				(op == 0x27) ? 7 :
+				(op == 0x2e) ? 3 :
+				(op == 0x2f) ? 55 :
 				(op == 0x28) ? 3 :
 				(op == 0x20) ? 9 :
 				(op == 0x21) ? (uint8_t)(6 + (n >= 6 ? buf[5] :
@@ -989,41 +1033,49 @@ void webusbPoll()
 				if (op == 0x2A)
 					linkStatsReset(millis());
 				webusbBuildStats();
+			} else if ((op == 0x2e || op == 0x2f) &&
+				   !historyReady) {
+				handleArchive(buf);
+				__DMB();
+				historyReady = true;
 			} else if (op == 0x2D && !l6Ready) {
 				l6Frame[0] = 0xb8;
-				l6Frame[1] = link6::recordSize;
+				l6Frame[1] = transport::recordSize;
 				if (g_lastSession[0] == 8)
 					memcpy(l6Frame + 2,
 					       g_lastSession + LS_V7_LEN,
-					       link6::recordSize);
+					       transport::recordSize);
 				else
 					memset(l6Frame + 2, 0,
-					       link6::recordSize);
+					       transport::recordSize);
 				__DMB();
 				l6Ready = true;
 			} else if (op == 0x2C && !l5Ready) {
 				l5Frame[0] = 0xb7;
 				l5Frame[1] = sizeof l5Frame - 2;
 				auto *info =
-					l5Frame + 2 + 2 * link5::reportSize;
-				const auto &sched = link6::scheduler();
-				info[0] = 6;
+					l5Frame + 2 + 2 * spectrum::reportSize;
+				const auto &sched = transport::scheduler();
+				radioPanelActive();
+				info[0] = 7;
+				radioBootInfo(info + 12);
 				info[1] = sched.rescue;
 				info[2] = sched.tripped;
 				info[3] = sched.reason;
 				for (int j = 0; j < 4; ++j) {
 					info[4 + j] =
 						(uint8_t)sched.link[j].state;
-					info[8 + j] = link6::stats().irq >>
+					info[8 + j] = transport::stats().irq >>
 						      (8 * j);
 				}
 				link5Report(l5Frame + 2);
-				auto *saved = l5Frame + 2 + link5::reportSize;
+				auto *saved =
+					l5Frame + 2 + spectrum::reportSize;
 				if (g_lastSession[0] >= 7)
 					memcpy(saved, g_lastSession + LS_V6_LEN,
-					       link5::reportSize);
+					       spectrum::reportSize);
 				else
-					memset(saved, 0, link5::reportSize);
+					memset(saved, 0, spectrum::reportSize);
 				__DMB();
 				l5Ready = true;
 			} else if (op == 0x2B && !g_traceReady) {
@@ -1488,7 +1540,8 @@ void webusbPoll()
 				case 105:
 					if (v <= 1) {
 						cfgExtWrite(CFG_EXT_RESCUE, v);
-						link6::scheduler().rescue = v;
+						transport::scheduler().rescue =
+							v;
 					} else
 						persist = false;
 					break;
@@ -1497,7 +1550,8 @@ void webusbPoll()
 						cfgExtWrite(CFG_EXT_LINK5,
 							    v & 31u);
 						cfgExtWrite(CFG_EXT_HITCH_MOVES,
-							    (v & link5::Moves) ?
+							    (v &
+							     spectrum::Moves) ?
 								    1 :
 								    0);
 						link5SettingsChanged();

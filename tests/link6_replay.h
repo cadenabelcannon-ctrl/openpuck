@@ -1,26 +1,26 @@
 // Exercise the firmware IRQ and PPI wiring with the same register model
 // as input polling. Include delayed interrupt service and stopped clocks.
-#include "link6_channels.h"
+#include "channel_manager.h"
 static void testAuxiliary()
 {
-	using namespace link6;
+	using namespace transport;
 	selection = POLL_ASYNC;
 	pollEngineReset();
 	pollEngineSelect(true, true);
-	Link3Cycle c;
-	Link3Result r;
+	PollCycle c;
+	ExchangeResult r;
 	expectedSlot = 2;
 	uint8_t data[18] = { 0xe1 };
-	for (auto type : { Link3Stage::Beacon, Link3Stage::Discovery,
-			   Link3Stage::Handoff, Link3Stage::Survey }) {
-		c.begin(2, type == Link3Stage::Discovery ? 2 : 52, 6, 0, 0);
+	for (auto type : { ExchangeStage::Beacon, ExchangeStage::Discovery,
+			   ExchangeStage::Handoff, ExchangeStage::Survey }) {
+		c.begin(2, type == ExchangeStage::Discovery ? 2 : 52, 6, 0, 0);
 		c.stage = type;
 		assert(pollAsyncArm(c, data, 18) && irqEnabled);
 		assert(!pollAsyncArm(c, data, 1));
 		assert(!pollAsyncRead(r));
 		at(timer.CC[0]);
 		event(timer.EVENTS_COMPARE[0]);
-		if (type == Link3Stage::Survey) {
+		if (type == ExchangeStage::Survey) {
 			assert(radio.STATE == 2);
 			at(us + 42);
 			event(radio.EVENTS_READY);
@@ -30,11 +30,11 @@ static void testAuxiliary()
 			event(radio.EVENTS_DISABLED);
 		} else {
 			assert(radio.STATE == 1);
-			if (type != Link3Stage::Handoff)
+			if (type != ExchangeStage::Handoff)
 				assert(rfrx[1] == 6);
 			at(us + 150);
 			end();
-			if (type != Link3Stage::Beacon) {
+			if (type != ExchangeStage::Beacon) {
 				assert(radio.STATE == 2 && !pollAsyncRead(r));
 				at(us + 250);
 				radio.EVENTS_CRCOK = 1;
@@ -42,15 +42,15 @@ static void testAuxiliary()
 				end();
 				delayIrq = false;
 				assert(!pollAsyncRead(r));
-				if (type == Link3Stage::Discovery)
+				if (type == ExchangeStage::Discovery)
 					RADIO_IRQHandler();
 				else
 					at(timer.CC[2] + 220);
 			}
 		}
 		assert(pollAsyncRead(r) && !r.fault && !irqEnabled);
-		if (type == Link3Stage::Discovery ||
-		    type == Link3Stage::Handoff)
+		if (type == ExchangeStage::Discovery ||
+		    type == ExchangeStage::Handoff)
 			assert(r.reply == POLL_RECEIVED);
 		clean();
 	}
@@ -92,7 +92,7 @@ static void testAuxiliary()
 }
 static void testPolicy6()
 {
-	using namespace link6;
+	using namespace transport;
 	Scheduler s;
 	for (unsigned mask = 1; mask < 16; mask++) {
 		unsigned heard[2] = {};
@@ -123,11 +123,11 @@ static void testPolicy6()
 	s.link[0].observe(64, true, true, true);
 	assert(s.link[0].state == State::Verify);
 	Channels ch;
-	link5::Control policy;
+	spectrum::Control policy;
 	for (unsigned i = 0; i < 1200; i++)
 		policy.observe(0, 80, i * 4, i % 5 != 0, false);
 	ch.offer(80, 52, 4800);
-	auto bit = 1 << link5::index(52);
+	auto bit = 1 << spectrum::index(52);
 	assert(!ch.choose(policy, 4800, 0, 0, true));
 	assert(!ch.choose(policy, 4800, bit, bit, true));
 	assert(!ch.choose(policy, 4800, 0, bit, false));

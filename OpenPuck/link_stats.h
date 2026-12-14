@@ -10,8 +10,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "poll_plan.h"
-#include "link5.h"
-#include "link6_scheduler.h"
+#include "channel_policy.h"
+#include "radio_scheduler.h"
 
 #define LS_STUTTER_MS 40u
 #define LS_FREEZE_MS 100u
@@ -19,7 +19,7 @@
 #define LS_WINDOW_S 60u
 #define LS_LOG_MAX 8u
 
-#define LS_CAUSE_HITCH 1 // the hitch policy moved the link (hitch_policy.h)
+#define LS_CAUSE_HITCH 1 // the channel manager requested the move
 #define LS_CAUSE_OTHER \
 	2 // the 0.9.67 recovery, a manual hop, or the journal builder
 
@@ -43,8 +43,8 @@ void link3Launch(uint8_t slot, uint32_t slip);
 void link3Queued(uint8_t slot, uint32_t age);
 void link3Overflow(uint8_t slot);
 #define LS_V6_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
-#define LS_V7_LEN (LS_V6_LEN + link5::reportSize)
-#define LS_RECORD_LEN (LS_V7_LEN + link6::recordSize)
+#define LS_V7_LEN (LS_V6_LEN + spectrum::reportSize)
+#define LS_RECORD_LEN (LS_V7_LEN + transport::recordSize)
 extern uint8_t g_lastSession[LS_RECORD_LEN];
 void linkStatsTrace(uint8_t *out, uint8_t slot);
 void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,

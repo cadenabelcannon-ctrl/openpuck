@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace link6
+namespace transport
 {
 constexpr unsigned recordSize = 240;
 constexpr uint16_t unknown = 65535;

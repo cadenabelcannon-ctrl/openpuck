@@ -1025,7 +1025,7 @@ void SwitchProController::service(bool maintenance)
 		if (unqueued[bond]) {
 			const uint32_t queueUs = pollAsyncClock();
 			const uint32_t age = queueUs - received[bond];
-			link6::stats().slot[bond].queued(age, queueUs);
+			transport::stats().slot[bond].queued(age, queueUs);
 			link3Queued(bond, age);
 			unqueued[bond] = false;
 		}

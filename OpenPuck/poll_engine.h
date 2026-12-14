@@ -1,6 +1,6 @@
 #pragma once
 #include "poll_plan.h"
-#include "link3.h"
+#include "poll_cycle.h"
 
 // D searches all stored Switch Pro slots.
 // Link6 holds the radio across loop iterations until pollAsyncRead completes.
@@ -13,13 +13,13 @@ void pollEngineReset();
 
 enum PollReply : uint8_t { POLL_MISS, POLL_BAD_CRC, POLL_RECEIVED };
 
-struct Link3Result {
+struct ExchangeResult {
 	PollReply reply;
 	uint32_t receivedUs, launchUs, slipUs;
 	bool fault;
 };
-bool pollAsyncArm(const Link3Cycle &cycle, const uint8_t *data, uint8_t len);
-bool pollAsyncRead(Link3Result &result);
+bool pollAsyncArm(const PollCycle &cycle, const uint8_t *data, uint8_t len);
+bool pollAsyncRead(ExchangeResult &result);
 bool pollAsyncSelected();
 uint32_t pollAsyncClock();
 bool pollSurveyClock();

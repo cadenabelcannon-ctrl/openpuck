@@ -17,6 +17,7 @@ if [ -z "$VERSION" ]; then
 			| tail -n1 || true
 	)"
 fi
+if [ -z "$VERSION" ]; then VERSION="$(cat VERSION)"; fi
 # Dirty = any tracked change OR untracked file (porcelain is empty only on a clean tree). git_version.h is
 # git-ignored so it doesn't count.
 if [ -z "$(git status --porcelain 2>/dev/null)" ]; then DIRTY=0; else DIRTY=1; fi

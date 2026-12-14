@@ -1,11 +1,12 @@
-// Link3 timing and input handoff. No peripheral dependencies so the
+// Poll timing and input handoff. No peripheral dependencies so the
 // firmware and the host replay tests use the same rules.
 #pragma once
 #include "poll_plan.h"
 
-enum class Link3Stage : uint8_t {
+enum class ExchangeStage : uint8_t {
 	Idle,
 	Poll,
+	Peer,
 	Retry,
 	Relay,
 	Beacon,
@@ -14,9 +15,8 @@ enum class Link3Stage : uint8_t {
 	Survey
 };
 
-// D serves one active controller. Search every stored pairing at
-// startup and after loss, without probing idle slots during play.
-struct Link3Slots {
+// Rotate the first deadline so one missing peer cannot starve another.
+struct PollSlots {
 	uint8_t cursor = 0;
 
 	int pick(uint8_t saved, uint8_t live)
@@ -26,7 +26,7 @@ struct Link3Slots {
 		for (int i = 0; i < 4; ++i) {
 			uint8_t k = (cursor + i) & 3;
 			if (candidates & (1u << k)) {
-				cursor = live & (1u << k) ? k : (k + 1) & 3;
+				cursor = (k + 1) & 3;
 				return k;
 			}
 		}
@@ -37,7 +37,7 @@ struct Link3Slots {
 // A missing controller and a failed peripheral need different handling.
 // Only a peripheral fault delays the next attempt. Keep the original
 // cadence through air loss and count a burst once per previously live slot.
-struct Link3Recovery {
+struct PollRecovery {
 	uint8_t misses[4] = {};
 	uint8_t seen = 0, searching = 0;
 	bool used = false, paused = false;
@@ -59,9 +59,8 @@ struct Link3Recovery {
 		const uint8_t bit = 1u << slot;
 		used = true;
 		if (replied) {
-			// A new active slot supersedes the disconnected one.
-			seen = bit;
-			searching = 0;
+			seen |= bit;
+			searching &= ~bit;
 			misses[slot] = 0;
 		} else if ((seen & bit) && !(searching & bit) &&
 			   ++misses[slot] == 8) {
@@ -74,12 +73,13 @@ struct Link3Recovery {
 	uint8_t status() const
 	{
 		return POLL_ASYNC | 64u | (used ? 4u : 0u) |
-		       (backoff ? 8u : 0u) | (paused || searching ? 16u : 0u) |
+		       (backoff ? 8u : 0u) |
+		       (paused || (searching && searching == seen) ? 16u : 0u) |
 		       (seen ? 32u : 0u);
 	}
 };
 
-struct Link3Window {
+struct ReplyWindow {
 	uint32_t armedMs, launch, deadline;
 
 	// CRC events belong to RX. DISABLED and END also fire on TX.
@@ -100,19 +100,13 @@ struct Link3Window {
 	}
 };
 
-struct Link3Cycle {
-	Link3Stage stage = Link3Stage::Idle;
+struct PollCycle {
+	ExchangeStage stage = ExchangeStage::Idle;
 	uint8_t slot, channel, pid, opcode;
 	uint32_t seq, f1;
 	bool recovery;
 	uint16_t retryOffset;
 
-	// Spread retries across an interference burst. Reserve the complete
-	// timeout plus a service margin before the next 4 ms launch.
-	uint16_t spread() const
-	{
-		return ((pid * 3u) & 3u) * 160u;
-	}
 	static bool focus(uint32_t elapsed)
 	{
 		return elapsed < 1000u;
@@ -121,7 +115,7 @@ struct Link3Cycle {
 	void begin(uint8_t k, uint8_t ch, uint8_t id, uint32_t input,
 		   uint32_t replies)
 	{
-		stage = Link3Stage::Poll;
+		stage = ExchangeStage::Poll;
 		slot = k;
 		channel = ch;
 		pid = id;
@@ -134,15 +128,18 @@ struct Link3Cycle {
 
 	bool retry(bool got, bool live, bool room)
 	{
-		if (stage != Link3Stage::Poll || got || !live || !room)
+		if ((stage != ExchangeStage::Poll &&
+		     stage != ExchangeStage::Peer) ||
+		    got || !live || !room)
 			return false;
-		stage = Link3Stage::Retry;
+		stage = ExchangeStage::Retry;
 		return true;
 	}
 
 	uint8_t tag() const
 	{
-		return stage == Link3Stage::Relay ? relayS1(pid) : pollS1(pid);
+		return stage == ExchangeStage::Relay ? relayS1(pid) :
+						       pollS1(pid);
 	}
 };
 

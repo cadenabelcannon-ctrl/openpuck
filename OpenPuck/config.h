@@ -226,11 +226,21 @@ extern uint16_t g_loopPeriodUs;
 extern uint8_t g_loopWorst;
 extern uint16_t g_loopWorstUs;
 
-#define CFG_EXT_STORAGE_BYTES 10u
-#define CFG_EXT_HITCH_MOVES 3u
-#define CFG_EXT_ENGINE 4u
-#define CFG_EXT_LINK5 5u
-#define CFG_EXT_RESCUE 6u
+enum RadioField : uint8_t {
+	CFG_CHANNEL,
+	CFG_SAVED,
+	CFG_SYNC,
+	CFG_EXT_HITCH_MOVES,
+	CFG_EXT_ENGINE,
+	CFG_EXT_LINK5,
+	CFG_EXT_RESCUE
+};
+struct RadioSettings {
+	uint8_t schema, length, channel, saved, sync, moves, engine, features,
+		rescue;
+	uint8_t reserved[7];
+	uint32_t checksum;
+};
 void queueSwitchSummary(uint8_t slot, uint8_t channel);
 uint8_t cfgExtRead(uint8_t index);
 void cfgExtWrite(uint8_t index, uint8_t value);

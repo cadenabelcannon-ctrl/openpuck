@@ -1,4 +1,7 @@
 #include "poll_engine.h"
+#include "radio_memory.h"
+#include "fault_diag.h"
+#include "radio.h"
 #include "config.h"
 #include "link_stats.h"
 #include "rf_link.h" // g_rxWin (poll RX window persisted here)
@@ -116,7 +119,8 @@ struct Cfg {
 	// autonomous controller power-off on host sleep (see haptics.h g_suspendOff). 0/1; 0xFF (short
 	// pre-tail file) -> compiled default (on)
 	uint8_t suspendOff;
-	uint8_t ext[CFG_EXT_STORAGE_BYTES];
+	uint8_t ext[10];
+	RadioSettings settings;
 }; // rsvd0 = ex-padSmooth, now the one-shot debug-CDC arm
 
 // Shortest cfg.bin we still accept: the layout as of CFG_MAGIC 0xCF, i.e. everything before the appended tail.
@@ -124,21 +128,7 @@ struct Cfg {
 // tail field treats as "unset" and replaces with its default.
 #define CFG_LEN_MIN (offsetof(struct Cfg, chordDpad))
 
-static uint8_t g_cfgExt[CFG_EXT_STORAGE_BYTES] = {
-	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
-};
-
-uint8_t cfgExtRead(uint8_t index)
-{
-	return index < CFG_EXT_STORAGE_BYTES ? g_cfgExt[index] : 0xFFu;
-}
-
-void cfgExtWrite(uint8_t index, uint8_t value)
-{
-	if (index < CFG_EXT_STORAGE_BYTES)
-		g_cfgExt[index] = value;
-}
-
+#include "radio_storage.h"
 static bool s_savePending = false;
 static unsigned long s_savePendingSinceMs = 0;
 
@@ -150,53 +140,9 @@ void requestCfgSave()
 	}
 }
 
-// Keep diagnostics out of cfg.bin: a failed write must not risk settings.
-// Steam+Y queues a single snapshot. Never touch flash from the poll path.
-static const char sessionFile[] = "/switch.bin";
-static const char sessionTmp[] = "/switch.tmp";
-static uint8_t pendingSession[LS_RECORD_LEN];
-static uint32_t shutdownMs;
-static bool sessionPending;
-
-void queueSwitchSummary(uint8_t slot, uint8_t channel)
-{
-	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
-		return;
-	linkStatsSnapshot(pendingSession, slot, channel,
-			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
-	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
-	link5Report(pendingSession + LS_V6_LEN);
-	link6::report(pendingSession + LS_V7_LEN, slot);
-	pendingSession[0] = 8;
-	pendingSession[3] |= pollEngineStatus() << 1;
-	shutdownMs = millis();
-	sessionPending = true;
-}
-
-static void saveSwitchSummary()
-{
-	const uint32_t age = millis() - shutdownMs;
-	if (age >= 5000u) {
-		sessionPending = false;
-		return;
-	}
-	if (age < 1000u || anySlotLinkUp() || !inputIdleQuiet())
-		return;
-	sessionPending = false;
-	InternalFS.remove(sessionTmp);
-	File f(InternalFS);
-	if (!f.open(sessionTmp, FILE_O_WRITE))
-		return;
-	const size_t n = f.write(pendingSession, LS_RECORD_LEN);
-	f.close();
-	if (n == LS_RECORD_LEN && InternalFS.rename(sessionTmp, sessionFile))
-		memcpy(g_lastSession, pendingSession, LS_RECORD_LEN);
-	else
-		InternalFS.remove(sessionTmp);
-}
-
 void cfgSaveTask()
 {
+	bootSafetyTask();
 	if (sessionPending)
 		saveSwitchSummary();
 	if (!s_savePending)
@@ -234,18 +180,20 @@ void saveCfg()
 		  g_rumbleStyle,
 		  g_suspendOff,
 		  {} };
-	memcpy(c.ext, g_cfgExt, sizeof c.ext);
+	memset(c.ext, 255, sizeof c.ext);
+	for (uint8_t i = 0; i <= CFG_EXT_RESCUE; i++)
+		c.ext[i] = cfgExtRead(i);
+	settings.schema = 1;
+	settings.length = sizeof settings;
+	settings.checksum =
+		radioCrc(&settings, offsetof(RadioSettings, checksum));
+	c.settings = settings;
 	for (int i = 0; i < ET_COUNT; i++) {
 		c.type[i] = g_type[i];
 		c.padStick[i][0] = g_padStickCfg[i][0];
 		c.padStick[i][1] = g_padStickCfg[i][1];
 	}
-	InternalFS.remove(CFG_FILE);
-	File f(InternalFS);
-	if (f.open(CFG_FILE, FILE_O_WRITE)) {
-		f.write((uint8_t *)&c, sizeof c);
-		f.close();
-	}
+	atomicFile(CFG_FILE, &c, sizeof c);
 	// keep the paddle-profile file in step with every config save (mode switch, panel edit, deferred save)
 	paddleProfilesSaveIfDirty();
 }
@@ -272,7 +220,22 @@ void loadCfg()
 		summary.close();
 	}
 	Cfg c;
-	memset(g_cfgExt, 0xFF, sizeof g_cfgExt);
+	memset(&settings, 255, sizeof settings);
+	File history(InternalFS);
+	if (history.open(archiveFile, FILE_O_READ)) {
+		if (history.read(&archive, sizeof archive) != sizeof archive ||
+		    archive.checksum !=
+			    radioCrc(archive.data, sizeof archive.data))
+			memset(&archive, 0, sizeof archive);
+		history.close();
+	}
+	if (history.open(radioFile, FILE_O_READ)) {
+		if (history.read(&radioMemory, sizeof radioMemory) !=
+			    sizeof radioMemory ||
+		    !radioMemory.valid())
+			radioMemory = {};
+		history.close();
+	}
 	// 0xFF prefill: bytes a SHORT (pre-tail) cfg.bin never wrote stay 0xFF, which is not a valid mode/flag, so
 	// each tail field below falls back to its compiled default instead of reading whatever was on the stack.
 	memset(&c, 0xFF, sizeof c);
@@ -285,12 +248,17 @@ void loadCfg()
 		// Anything shorter, or a stale magic, is a real layout change -> discard and use defaults.
 		if (got >= (int)CFG_LEN_MIN && c.magic == CFG_MAGIC) {
 			const int extOff = (int)offsetof(struct Cfg, ext);
-			if (got > extOff) {
-				int n = got - extOff;
-				if (n > (int)sizeof g_cfgExt)
-					n = sizeof g_cfgExt;
-				memcpy(g_cfgExt, c.ext, (size_t)n);
-			}
+			if (got == sizeof c && c.settings.schema == 1 &&
+			    c.settings.length == sizeof settings &&
+			    c.settings.checksum ==
+				    radioCrc(&c.settings,
+					     offsetof(RadioSettings, checksum)))
+				settings = c.settings;
+			else
+				for (int i = 0;
+				     i <= CFG_EXT_RESCUE && i + extOff < got;
+				     i++)
+					cfgExtWrite(i, c.ext[i]);
 			g_mDiv = c.mDiv ? c.mDiv : 64;
 			g_mFric = c.mFric;
 			for (int i = 0; i < ET_COUNT; i++)

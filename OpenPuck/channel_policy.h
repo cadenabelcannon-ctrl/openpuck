@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace link5
+namespace spectrum
 {
 enum Feature : uint8_t {
 	Startup = 1,

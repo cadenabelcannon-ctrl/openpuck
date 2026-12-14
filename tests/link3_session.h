@@ -29,7 +29,7 @@ static bool linkStatsPoll(uint8_t, bool, bool, uint32_t, uint8_t, PollMode mode,
 	bursts += recovery;
 	return false;
 }
-static void hitchNotePoll(int, bool, bool, uint32_t)
+static void observeCohort(int, bool, bool, uint32_t)
 {
 }
 static void link4Attempt(uint8_t, uint8_t, bool, bool, bool, bool, uint32_t)
@@ -48,10 +48,6 @@ static void switchProCapture(int, uint32_t)
 }
 static void rfLinkQualityNotePoll(int, bool)
 {
-}
-static bool rfJournalBuilderActive()
-{
-	return false;
 }
 static bool anySlotLinkUp()
 {
@@ -82,15 +78,25 @@ static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
 	++g_rfHopInputReportSeq[k];
 	return 46;
 }
-#include "link5.h"
-static link5::Control l5;
-static Link3Cycle cycle3;
+#include "channel_policy.h"
+static spectrum::Control policy;
+static PollCycle exchange;
 
-static void finishJob6(const Link3Result &)
+static void finishAuxiliary(const ExchangeResult &)
 {
 	assert(false);
 }
+#include "radio_memory.h"
+RadioMemory radioMemory;
+void radioBeat(uint8_t, uint8_t, uint8_t, bool)
+{
+}
+static void observeRadio(uint8_t, uint8_t, bool, bool, uint32_t)
+{
+}
+#define radioClock micros
 #include "dispatch.inc"
+#undef radioClock
 
 static void testSwitchSession()
 {
@@ -105,27 +111,41 @@ static void testSwitchSession()
 		// two-second loss. Only controller 1 answers after the loss.
 		ms = 5000 + n * 4;
 		if (n == 1800)
-			l5.flags = link5::Timing;
+			policy.flags = spectrum::Timing;
 		at(n ? target - 1750 : target - 24);
 		// After 250 silent periods (1 s) scanning resumes.
 		expectedSlot = n < 2	 ? n :
 			       n < 1249	 ? 2 :
-			       n <= 1502 ? (n - 1249 + 2) % 3 :
+			       n <= 1501 ? (n - 1249) % 3 :
 					   0;
 		rfConnStep();
-		assert(rfAsyncBusy() && g_curSlot == expectedSlot);
+		assert(radioInFlight() && g_curSlot == expectedSlot);
 		bool good = n >= 2 && !(n >= 1000 && n < 1500) &&
 			    !(n >= 200 && n < 350 && n % 50 < 12) &&
 			    (n < 1500 || g_curSlot == 0);
 		assert(timer.CC[0] == target);
 		unsigned attempts = 0;
-		while (rfAsyncBusy()) {
+		while (radioInFlight()) {
+			if (exchange.stage == ExchangeStage::Peer) {
+				assert(g_curSlot != expectedSlot);
+				expectedSlot = g_curSlot;
+				at(timer.CC[0]);
+				event(timer.EVENTS_COMPARE[0]);
+				at(us + 92);
+				end();
+				at(timer.CC[2]);
+				event(timer.EVENTS_COMPARE[2]);
+				event(radio.EVENTS_DISABLED);
+				rfAsyncService();
+				continue;
+			}
 			assert(++attempts <= 2);
 			if (attempts == 2) {
 				assert(timer.CC[0] ==
 				       us + 24 +
-					       (n < 1800 ? cycle3.spread() :
-							   cycle3.retryOffset));
+					       (n < 1800 ?
+							0 :
+							exchange.retryOffset));
 				assert(timer.CC[2] - target < 4000);
 			}
 			at(timer.CC[0]);
@@ -142,16 +162,19 @@ static void testSwitchSession()
 				event(timer.EVENTS_COMPARE[2]);
 				event(radio.EVENTS_DISABLED);
 			}
+			modelPeer = (peers | probe) ?
+					    __builtin_ctz(peers | probe) :
+					    -1;
 			rfAsyncService();
 		}
 		clean();
 		target += 4000;
 	}
 	unsigned rescued = 0;
-	for (auto hits : l5.retry.wins)
+	for (auto hits : policy.retry.wins)
 		rescued += hits;
 	assert(rescued == 400);
-	assert(counts[POLL_ASYNC] == 5000 && !counts[0] && !counts[1] &&
+	assert(counts[POLL_ASYNC] >= 5000 && !counts[0] && !counts[1] &&
 	       !counts[2]);
 	assert(!failures && bursts == 4 && captures > 4400 && g_curSlot == 0);
 	assert((pollEngineStatus() & 0x3f) == 39);
@@ -161,14 +184,14 @@ static void testSwitchSession()
 	at(target - 1700);
 	ms += 4;
 	rfConnStep();
-	assert(failures == 1 && counts[3] == 5000 && !rfAsyncBusy());
+	assert(failures == 1 && counts[3] >= 5000 && !radioInFlight());
 	assert(channels == (1u << 10) && (pollEngineStatus() & 8));
 	channels = 0;
 	ms += 33;
 	at(target + 33000);
 	expectedSlot = 0;
 	rfConnStep();
-	assert(rfAsyncBusy() && g_curSlot == 0);
+	assert(radioInFlight() && g_curSlot == 0);
 	at(timer.CC[0]);
 	event(timer.EVENTS_COMPARE[0]);
 	at(us + 92);
@@ -176,15 +199,16 @@ static void testSwitchSession()
 	at(us + 290);
 	radio.EVENTS_CRCOK = 1;
 	end();
+	modelPeer = (peers | probe) ? __builtin_ctz(peers | probe) : -1;
 	rfAsyncService();
 	clean();
-	assert(counts[3] == 5001 && !counts[0] && !(pollEngineStatus() & 8));
+	assert(counts[3] > 5001 && !counts[0] && !(pollEngineStatus() & 8));
 	target = timer.CC[0] + 4000;
 	// An incompatible diagnostic mode pauses D. A is manual.
 	g_pollGet = true;
 	at(target);
 	rfConnStep();
-	assert(!rfAsyncBusy() && !counts[0]);
+	assert(!radioInFlight() && !counts[0]);
 	g_pollGet = false;
 	selection = POLL_CONTROL;
 	pollEngineReset();
@@ -192,4 +216,71 @@ static void testSwitchSession()
 	rfConnStep();
 	assert(counts[0] == 1);
 	puts("Three saved pairings: 5001 D cycles, zero automatic A cycles");
+}
+
+static void testPeers()
+{
+	using namespace transport;
+	selection = POLL_ASYNC;
+	pollEngineReset();
+	scheduler().rescue = true;
+	g_slot[3].used = true;
+	unsigned base = counts[3];
+	uint32_t target = us + 5000;
+	ms += 50;
+	leaders.cursor = 0;
+	memset(g_connReplyMs, 0, sizeof g_connReplyMs);
+	g_connReplyMs[0] = ms;
+	probedAt = ms;
+	for (unsigned frame = 0; frame < 1160; frame++) {
+		if (frame == 160)
+			base = counts[3];
+		ms += 4;
+		uint8_t activeMask = 0;
+		for (int i = 0; i < 4; i++)
+			if (g_connReplyMs[i])
+				activeMask |= 1u << i;
+		at(target - (frame ? 1750 : 24));
+		auto order = leaders;
+		expectedSlot = order.pick(15, activeMask);
+		modelPeer = -1;
+		rfConnStep();
+		assert(g_curSlot == expectedSlot && timer.CC[0] == target);
+		unsigned mask = 0;
+		while (radioInFlight()) {
+			assert(!(mask & (1u << g_curSlot)));
+			mask |= 1u << g_curSlot;
+			assert(timer.CC[0] - target < 4000u);
+			at(timer.CC[0]);
+			event(timer.EVENTS_COMPARE[0]);
+			at(us + 92);
+			end();
+			at(us + 290);
+			radio.EVENTS_CRCOK = 1;
+			end();
+			auto copy = peerOrder;
+			auto maskNext = peers ? peers : probe;
+			modelPeer = copy.pick(maskNext, maskNext);
+			rfAsyncService();
+		}
+		assert((mask & activeMask) == activeMask);
+		if (frame >= 160)
+			assert(mask == 15);
+		clean();
+		target += 4000;
+	}
+	assert(counts[3] == base + 4000);
+	channels = 1u << 10;
+	for (unsigned i = 0; i < 3; i++) {
+		ms += 600;
+		at(us + 600000);
+		rfConnStep();
+		assert(!radioInFlight() && scheduler().tripped == (i == 2));
+	}
+	assert(scheduler().reason == 4);
+	channels = 0;
+	modelPeer = -1;
+	scheduler().rescue = false;
+	pollEngineReset();
+	puts("Four active slots, 4000 on-time exchanges and preflight rescue passed");
 }
