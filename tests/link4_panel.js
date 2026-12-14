@@ -6,7 +6,7 @@ new Function(source);
 const fields = {}, $ = key => fields[key] ||= {
   style: {}, classList: { toggle() {} }, setAttribute() {}
 };
-let stats = new Uint8Array(253), trace;
+let stats = new Uint8Array(253), trace, extra;
 stats[0]=1;
 stats[2]=96;
 stats[9]=19;
@@ -16,7 +16,7 @@ const controller = new Function('$','readFrame','send','updateSwitchImport',
   'let lastP=null;'+source.match(/const u16=.*;/)[0]+
   source.slice(source.indexOf('function parseStats('),source.indexOf('$("#lsCopySession").onclick'))+
   'return async()=>{const d=await readLinkStats();showLinkDetails(d,d.slots[0]);return d.saved;}');
-const read=controller($,async marker=>marker===0xB5?stats:trace,async()=>{},()=>{});
+const read=controller($,async marker=>marker===0xB5?stats:marker===0xB7?extra:trace,async()=>{},()=>{});
 (async()=>{
   for(const [v,len,id] of [[2,88,1],[3,104,2],[4,136,3],[5,136,3],[6,232,4]]){
     stats[230]=v;
@@ -41,5 +41,14 @@ const read=controller($,async marker=>marker===0xB5?stats:trace,async()=>{},()=>
   }
   trace=trace.slice(0,231);
   assert.match((await read()).trace,/unavailable/);
-  console.log('Panel session versions 2–6 and incomplete trace passed');
+  stats[2]=249;stats[230]=7;
+  trace=new Uint8Array(232);trace[0]=4;trace[104]=200;
+  extra=new Uint8Array(216);extra.set([1,63,80,0,8]);
+  extra.set(extra.slice(0,108),108);
+  const current=await read();
+  assert.match(current.trace,/Cabinet Auto/);
+  assert.equal(current.link5.sweeps,8);
+  extra=extra.slice(0,215);
+  assert.match((await read()).trace,/Link5 detail unavailable/);
+  console.log('Panel session versions 2–7 and incomplete frames passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -615,6 +615,9 @@ static uint8_t g_profFrame[2 + WB_PROF_LEN];
 static uint8_t g_statsFrame[2 + LS_FRAME_LEN];
 static uint8_t g_traceFrame[2 + LS_TRACE_LEN];
 static volatile bool g_traceReady;
+static volatile bool l5Ready;
+static uint8_t l5Frame[2 + 2 * link5::reportSize];
+static_assert(sizeof l5Frame < CFG_TUD_VENDOR_TX_BUFSIZE, "Link5 frame");
 static volatile bool g_profReady = false, g_statsReady = false;
 static_assert(CFG_TUD_VENDOR_TX_BUFSIZE >= 2 + LS_FRAME_LEN,
 	      "0xB5 frame must fit the vendor TX FIFO");
@@ -703,6 +706,7 @@ static void webusbSofDrain(void)
 		g_rfStatusRequest = false;
 	webusbSendReady(g_profReady, g_profFrame, sizeof g_profFrame);
 	webusbSendReady(g_statsReady, g_statsFrame, sizeof g_statsFrame);
+	webusbSendReady(l5Ready, l5Frame, sizeof l5Frame);
 	if (g_traceReady)
 		webusbSendReady(g_traceReady, g_traceFrame,
 				2u + g_traceFrame[1]);
@@ -916,7 +920,7 @@ void webusbPoll()
 			// 0x16 = test rumble (v21); extend this range whenever a new opcode is added, or the
 			// parser drops it as garbage and the handler below never runs.
 			if ((op < 0x01 || op > 0x1A) &&
-			    (op < 0x20 || op > 0x2B)) { // resync: drop one byte
+			    (op < 0x20 || op > 0x2C)) { // resync: drop one byte
 				memmove(buf, buf + 1, --n);
 				continue;
 			}
@@ -981,13 +985,25 @@ void webusbPoll()
 				if (op == 0x2A)
 					linkStatsReset(millis());
 				webusbBuildStats();
+			} else if (op == 0x2C && !l5Ready) {
+				l5Frame[0] = 0xb7;
+				l5Frame[1] = 2 * link5::reportSize;
+				link5Report(l5Frame + 2);
+				auto *saved = l5Frame + 2 + link5::reportSize;
+				if (g_lastSession[0] == 7)
+					memcpy(saved, g_lastSession + LS_V6_LEN,
+					       link5::reportSize);
+				else
+					memset(saved, 0, link5::reportSize);
+				__DMB();
+				l5Ready = true;
 			} else if (op == 0x2B && !g_traceReady) {
 				g_traceFrame[0] = 0xB6;
 				g_traceFrame[1] = g_lastSession[0] == 2 ?
 							  LS_TRACE_V1_LEN :
 						  g_lastSession[0] == 3 ?
 							  LS_TRACE_V2_LEN :
-						  g_lastSession[0] == 6 ?
+						  g_lastSession[0] >= 6 ?
 							  LS_TRACE_LEN :
 							  LS_TRACE_V3_LEN;
 				memcpy(g_traceFrame + 2,
@@ -1440,15 +1456,29 @@ void webusbPoll()
 					g_rfStatusRequest = true;
 					persist = false;
 					break;
+				case 104:
+					if (v < 64) {
+						cfgExtWrite(CFG_EXT_LINK5,
+							    v & 31u);
+						cfgExtWrite(CFG_EXT_HITCH_MOVES,
+							    (v & link5::Moves) ?
+								    1 :
+								    0);
+						link5SettingsChanged();
+					} else
+						persist = false;
+					break;
 				case 103:
 					if (v <= POLL_ASYNC) {
 						cfgExtWrite(CFG_EXT_ENGINE, v);
+						link5SettingsChanged();
 						pollEngineReset();
 					}
 					break;
 				case 102:
 					cfgExtWrite(CFG_EXT_HITCH_MOVES,
 						    v ? 1 : 0);
+					link5SettingsChanged();
 					break;
 				case 101:
 					if (v)

@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "poll_plan.h"
+#include "link5.h"
 
 #define LS_STUTTER_MS 40u
 #define LS_FREEZE_MS 100u
@@ -40,7 +41,8 @@ void link3Fault(uint8_t slot);
 void link3Launch(uint8_t slot, uint32_t slip);
 void link3Queued(uint8_t slot, uint32_t age);
 void link3Overflow(uint8_t slot);
-#define LS_RECORD_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
+#define LS_V6_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
+#define LS_RECORD_LEN (LS_V6_LEN + link5::reportSize)
 extern uint8_t g_lastSession[LS_RECORD_LEN];
 void linkStatsTrace(uint8_t *out, uint8_t slot);
 void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,
@@ -72,6 +74,7 @@ struct LinkStatsPolicy {
 #define LSP_ADAPTIVE 0x10
 #define LSP_INDEPENDENT_D 0x20
 #define LSP_LINK4 0x40
+#define LSP_LINK5 0x80
 #define LS_BASE_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
 // Payload of the 0xB5 frame (see webusb_config.cpp for the wire layout). Returns bytes written, 0 if cap is
 // too small.

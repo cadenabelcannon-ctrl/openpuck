@@ -130,9 +130,10 @@ static bool g_channelRecoveryDecidedThisResidence = false;
 #define RF_CHANNEL_JOURNAL_OFFLINE_GUARD_MS 1000u
 #define RF_CHANNEL_JOURNAL_MAGIC 0x51323735u
 #define RF_CHANNEL_JOURNAL_COMMIT 0x51323743u
-static const uint8_t g_recoveryChannelPool[RF_CHANNEL_HISTORY_POOL_COUNT] = {
-	18, 20, 22, 34, 42, 46, 52, 56, 68, 70, 72, 74, 76, 80
-};
+static_assert(RF_CHANNEL_HISTORY_POOL_COUNT == link5::bands, "RF channel list");
+static const auto &g_recoveryChannelPool = link5::pool;
+static link5::Control l5;
+static bool strictSwitchPolling();
 
 // Persistent priors are loaded from the channel-history journal. Runtime evidence
 // always overrides these priors for operational target selection.
@@ -4077,7 +4078,227 @@ static void hitchNotePoll(int slot, bool replied, bool lossGap,
 	g_hitch.notePoll(replied, rssi, lossGap);
 }
 
-static bool link4ProbeUsed;
+static uint32_t l5LastScan;
+static uint8_t l5Cursor, l5ScanFaults;
+static bool l5Started;
+
+void link5SettingsChanged()
+{
+	const uint8_t v = cfgExtRead(CFG_EXT_LINK5);
+	// The erased extension is 0xff. Retain the owner's channel move setting.
+	l5.flags = (v < 32 ? v : 31u) |
+		   (cfgExtRead(CFG_EXT_HITCH_MOVES) == 1 ? link5::Moves : 0);
+	if (!(l5.flags & link5::Moves) || !(l5.flags & link5::Rollback))
+		l5.trial = l5.returnDue = false;
+}
+
+static void l5Masks(uint16_t &avoid, uint16_t &good)
+{
+	for (unsigned i = 0; i < link5::bands; i++) {
+		const auto grade = rfChannelHistoryDesignation(i);
+		if (grade == RF_CHANNEL_POOR ||
+		    rfRecoveryTargetFailed(link5::pool[i]))
+			avoid |= 1u << i;
+		if (grade == RF_CHANNEL_GOOD)
+			good |= 1u << i;
+	}
+}
+
+// Never share DMA memory with a pending exchange. The only legal entry
+// points are before acquisition and after a completed cycle in loop().
+static uint8_t l5Energy(uint8_t ch)
+{
+	if (rfAsyncBusy() || NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled ||
+	    !pollSurveyClock())
+		return 0;
+	const uint32_t freq = NRF_RADIO->FREQUENCY;
+	const uint32_t start = pollAsyncClock(), wall = millis();
+	auto within = [&](uint32_t limit) {
+		return pollAsyncClock() - start < limit && millis() - wall < 2u;
+	};
+	rfConfigIdle(ch);
+	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk;
+	NRF_RADIO->EVENTS_DISABLED = 0;
+	NRF_RADIO->EVENTS_READY = 0;
+	NRF_RADIO->TASKS_RXEN = 1;
+	while (!NRF_RADIO->EVENTS_READY && within(120u)) {
+	}
+	uint8_t peak = 0;
+	for (unsigned n = 0; n < 4 && NRF_RADIO->EVENTS_READY && within(170u);
+	     n++) {
+		NRF_RADIO->EVENTS_RSSIEND = 0;
+		NRF_RADIO->TASKS_RSSISTART = 1;
+		while (!NRF_RADIO->EVENTS_RSSIEND && within(185u)) {
+		}
+		if (!NRF_RADIO->EVENTS_RSSIEND)
+			break;
+		const uint8_t x = NRF_RADIO->RSSISAMPLE & 127u;
+		if (x && (!peak || x < peak))
+			peak = x;
+	}
+	NRF_RADIO->SHORTS = 0;
+	NRF_RADIO->TASKS_RSSISTOP = 1;
+	NRF_RADIO->TASKS_DISABLE = 1;
+	const uint32_t stop = pollAsyncClock(), stopWall = millis();
+	while (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled &&
+	       pollAsyncClock() - stop < 200u && millis() - stopWall < 2u) {
+	}
+	NRF_RADIO->EVENTS_DISABLED = 0;
+	NRF_RADIO->EVENTS_END = 0;
+	NRF_RADIO->EVENTS_READY = 0;
+	NRF_RADIO->EVENTS_RSSIEND = 0;
+	NRF_RADIO->FREQUENCY = freq;
+	return NRF_RADIO->STATE == RADIO_STATE_STATE_Disabled ? peak : 0;
+}
+
+static void l5Startup()
+{
+	l5Started = true;
+	link5SettingsChanged();
+	if (!strictSwitchPolling() || !g_rfHost || !g_connOn ||
+	    g_rfChGroupActive || rfJournalBuilderActive())
+		return;
+	const uint32_t start = millis();
+	rfChannelHistoryEnsureLoaded();
+	const uint8_t saved = g_lastSession[LS_V6_LEN + 3];
+	if (g_lastSession[0] == 7 && link5::index(saved) >= 0)
+		l5.remembered = saved;
+	if (l5.flags & link5::Startup) {
+		// No controller has been advertised yet. Bound total startup cost
+		// independently of the peripheral timer. Stop on repeated faults.
+		for (unsigned pass = 0;
+		     pass < 8 && l5ScanFaults < 3 && millis() - start < 40u;
+		     pass++) {
+			bool complete = true;
+			for (unsigned k = 0; k < link5::bands; k++) {
+				if (millis() - start >= 40u) {
+					complete = false;
+					break;
+				}
+				const unsigned i =
+					(k + pass * 3) % link5::bands;
+				const uint8_t db = l5Energy(link5::pool[i]);
+				if (!db) {
+					complete = false;
+					l5.skips++;
+					if (++l5ScanFaults >= 3)
+						break;
+					continue;
+				}
+				l5ScanFaults = 0;
+				l5.air[i].add(db, millis());
+				l5.scans++;
+			}
+			if (complete)
+				l5.bootSweeps++;
+		}
+	}
+	uint16_t avoid = 0, good = 0;
+	l5Masks(avoid, good);
+	uint8_t pick = g_sessCh;
+	if ((l5.flags & link5::Memory) && l5.remembered &&
+	    !(avoid & (1u << link5::index(l5.remembered))))
+		pick = l5.remembered;
+	if ((l5.flags & link5::Moves) && g_qos && l5.bootSweeps >= 5) {
+		const uint8_t better =
+			l5.candidate(pick, millis(), avoid, good);
+		if (better)
+			pick = better;
+	}
+	if (pick != g_sessCh)
+		rfChannelRetuneNoControllers(pick, millis());
+	l5.startCh = g_sessCh;
+	l5.resetWindow(g_sessCh, millis());
+}
+
+static void l5Background()
+{
+	if (!(l5.flags & link5::Background) || !strictSwitchPolling() ||
+	    !pollAsyncSelected() || !l5.hasInput || l5.current != g_sessCh ||
+	    l5.owner >= NSLOT || g_slotPoweredOff[l5.owner] ||
+	    l5ScanFaults >= 3 || g_rfChGroupActive ||
+	    g_rfChHandoffState != RF_CH_IDLE || rfJournalBuilderActive() ||
+	    g_ambientSurveyRunning || g_ambientSurveyManual)
+		return;
+	const uint32_t now = millis();
+	if (now - l5LastScan < 71u || now - l5.lastFresh > 1u ||
+	    !pollEngineRoom(2500u))
+		return;
+	l5LastScan = now;
+	// Visit each recovery channel once per sweep.
+	const uint8_t i = l5Cursor;
+	l5Cursor = (i + 1) % link5::bands;
+	const uint8_t db = l5Energy(link5::pool[i]);
+	if (!db || millis() - now >= 2u) {
+		l5ScanFaults++;
+		l5.skips++;
+		return;
+	}
+	l5ScanFaults = 0;
+	l5.air[i].add(db, now);
+	l5.scans++;
+}
+
+static uint8_t l5Target(uint32_t now)
+{
+	if (!(l5.flags & link5::Moves) || rfChannelRecoveryCooldownActive(now))
+		return 0;
+	const int s = hitchSoleSlot(now);
+	if (s < 0 || s != l5.owner)
+		return 0;
+	const bool neutral = g_rfHopInputNeutralSinceMs[s] &&
+			     now - g_rfHopInputNeutralSinceMs[s] >= 500u &&
+			     now - g_rfHopInputLastReportMs[s] <=
+				     RF_CHANNEL_HANDOFF_INPUT_REPORT_FRESH_MS;
+	if (!neutral && !l5.trial)
+		return 0;
+	uint16_t avoid = 0, good = 0;
+	l5Masks(avoid, good);
+	// A return to the last working channel is based on delivery evidence.
+	return l5.decide(now, avoid, good, neutral);
+}
+
+void link5Report(uint8_t *out)
+{
+	memset(out, 0, link5::reportSize);
+	const uint32_t now = millis();
+	auto put = [&](unsigned off, uint32_t x) {
+		for (unsigned i = 0; i < 4; i++)
+			out[off + i] = x >> (8 * i);
+	};
+	out[0] = 1;
+	out[1] = l5.flags;
+	out[2] = l5.startCh;
+	out[3] = l5.preference(now);
+	out[4] = l5.bootSweeps;
+	out[5] = l5.attempts;
+	out[6] = l5.moved;
+	out[7] = l5.returns;
+	out[8] = l5.failures;
+	out[9] = l5.lastFrom;
+	out[10] = l5.lastTo;
+	out[11] = l5.oldDb;
+	out[12] = l5.newDb;
+	out[13] = l5.wanted ? 1 : l5.returnDue ? 3 : l5.trial ? 2 : 0;
+	out[14] = l5.remembered;
+	out[15] = l5.current;
+	put(16, l5.scans);
+	put(20, l5.skips);
+	for (unsigned i = 0; i < 4; i++) {
+		put(24 + 8 * i, l5.retry.total[i]);
+		put(28 + 8 * i, l5.retry.wins[i]);
+	}
+	for (unsigned i = 0; i < link5::bands; i++) {
+		out[56 + 3 * i] = link5::pool[i];
+		out[57 + 3 * i] = l5.air[i].floorDb(now);
+		out[58 + 3 * i] = l5.air[i].count;
+	}
+	put(98, l5.residence.polls);
+	put(102, l5.residence.lost);
+	out[106] = l5.retry.best();
+	out[107] = l5.owner;
+}
+
 static uint64_t hitchTargets(unsigned long now)
 {
 	if (cfgExtRead(CFG_EXT_HITCH_MOVES) != 1 ||
@@ -4100,9 +4321,7 @@ static uint64_t hitchTargets(unsigned long now)
 			    rfRecoveryTargetFailed(ch),
 			    g_ambientStableValid ? g_ambientStableRssi[i] : 0);
 	}
-	const bool explore = !link4ProbeUsed && g_usbMode == MODE_SW_PRO &&
-			     pollMode(cfgExtRead(CFG_EXT_ENGINE)) == POLL_ASYNC;
-	return targets.shortlist(explore, g_hitch.recentHitches());
+	return targets.shortlist(false, g_hitch.recentHitches());
 }
 
 static void hitchTask()
@@ -4123,6 +4342,7 @@ static void hitchTask()
 	const bool idle = g_rfChHandoffState == RF_CH_IDLE &&
 			  !g_rfChGroupActive;
 	if (g_hitchPending && idle) {
+		l5.settle(g_sessCh, now);
 		// a move we asked for finished: landed on the target, or rolled back / aborted
 		const uint8_t t = g_hitchPending;
 		g_hitchPending = 0;
@@ -4131,6 +4351,7 @@ static void hitchTask()
 				 (uint32_t)now);
 		g_statsCh = g_sessCh;
 	} else if (idle && g_sessCh != g_hitch.channel()) {
+		l5.settle(g_sessCh, now);
 		g_hitch.externalMove(g_sessCh, (uint32_t)now);
 	}
 	// any other settled change of channel (0.9.67 recovery, manual hop, journal builder)
@@ -4142,16 +4363,17 @@ static void hitchTask()
 	const bool canAct = idle && !g_hitchPending && g_qos &&
 			    g_hitchFeeding && !rfJournalBuilderActive() &&
 			    !g_ambientSurveyManual && !g_ambientSurveyRunning;
-	const uint8_t t = g_hitch.tick((uint32_t)now, canAct,
-				       canAct ? hitchTargets(now) : 0);
+	const bool smart = strictSwitchPolling();
+	uint8_t t = g_hitch.tick(now, canAct && !smart,
+				 canAct && !smart ? hitchTargets(now) : 0);
+	if (smart && canAct)
+		t = l5Target(now);
 	if (t && canAct && t != g_sessCh) {
 		const uint8_t from = g_sessCh;
 		rfHopTo(t);
 		if (g_rfChGroupActive) {
-			const int idx = rfChannelHistoryPoolIndex(t);
-			if (idx >= 0 && rfChannelHistoryDesignation(idx) ==
-						RF_CHANNEL_UNEXPLORED)
-				link4ProbeUsed = true;
+			if (smart)
+				l5.request(t, now);
 			g_hitchPending = t;
 			g_hitchFrom = from;
 		} else if (g_sessCh != from) {
@@ -4167,7 +4389,7 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 {
 	out->channel = g_sessCh;
 	out->flags =
-		(uint8_t)(LSP_INDEPENDENT_D | LSP_LINK4 |
+		(uint8_t)(LSP_INDEPENDENT_D | LSP_LINK4 | LSP_LINK5 |
 			  (g_hitchFeeding ? LSP_JUDGING : 0) |
 			  (g_hitch.weakSignal() ? LSP_WEAK : 0) |
 			  (g_hitchPending ? LSP_PENDING : 0) |
@@ -4224,6 +4446,9 @@ static void finishCycle(uint8_t k, uint8_t ch, PollMode engine, uint32_t seq,
 	const bool lossGap =
 		linkStatsPoll(k, replied, fresh, done, ch, engine, recovery);
 	hitchNotePoll(k, replied, lossGap, done);
+	if (engine == POLL_ASYNC && !g_rfChGroupActive &&
+	    !rfJournalBuilderActive())
+		l5.observe(k, ch, done, fresh, lossGap);
 	g_stPoll[k]++;
 	g_connPoll++;
 }
@@ -4286,9 +4511,17 @@ void rfAsyncService()
 	link4Attempt(k, c.channel, r.reply == POLL_MISS,
 		     r.reply == POLL_BAD_CRC, c.stage == Link3Stage::Retry,
 		     g_rfHopInputReportSeq[k] != seq, millis());
+	if (c.stage == Link3Stage::Retry)
+		l5.retry.observe(c.retryOffset / 160u,
+				 g_rfHopInputReportSeq[k] != seq);
 	if (!got && live && c.stage == Link3Stage::Poll &&
-	    pollEngineRoom(1650u + c.spread()))
-		c.retryOffset = c.spread();
+	    pollEngineRoom(1650u)) {
+		const uint16_t offset = (l5.flags & link5::Timing) ?
+						160u * l5.retry.next() :
+						c.spread();
+		if (pollEngineRoom(1650u + offset))
+			c.retryOffset = offset;
+	}
 	if (c.retry(got, live, pollEngineRoom(1650u + c.retryOffset))) {
 		startAsyncPoll();
 		return;
@@ -4535,6 +4768,8 @@ static void rfConnStep()
 
 void rfLinkTask()
 {
+	if (!l5Started)
+		l5Startup();
 	rfChannelHandoffTask();
 	rfJournalBuilderTask();
 	if (rfChannelHandoffOwnsRadio())
@@ -4702,6 +4937,7 @@ void rfLinkTask()
 	// Evaluate the completed link-quality window and request recovery only through the policy gate.
 	rfLinkQualityTask();
 	hitchTask();
+	l5Background();
 	rfAmbientSurveyTask();
 	if (g_connOn && millis() - g_stMs >= 1000) {
 		// Per-slot snapshots first (blob v13 / per-controller panel stats), then the legacy aggregates as
