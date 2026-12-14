@@ -1,0 +1,124 @@
+#pragma once
+#include "link6_telemetry.h"
+namespace link6
+{
+enum class State : uint8_t {
+	Search,
+	Healthy,
+	Degrading,
+	Recovery,
+	Reacquire,
+	Verify
+};
+struct Recovery {
+	State state = State::Search;
+	uint32_t last = 0;
+	uint8_t streak = 0;
+	bool seen = false;
+	void observe(uint32_t now, bool fresh, bool replied, bool rescued)
+	{
+		if (fresh) {
+			bool recovering = !seen || state != State::Healthy ||
+					  rescued || now - last >= 12;
+			if (!seen || now - last >= 12 || rescued)
+				streak = 0;
+			seen = true;
+			last = now;
+			if (streak < 5)
+				++streak;
+			state = recovering && streak < 5 ? State::Verify :
+							   State::Healthy;
+		} else if (seen) {
+			streak = 0;
+			const uint32_t gap = now - last;
+			state = gap >= 1000 ? State::Search :
+				replied	    ? State::Reacquire :
+				gap >= 32   ? State::Recovery :
+					      State::Degrading;
+		}
+	}
+	bool priority() const
+	{
+		return state != State::Healthy && state != State::Search;
+	}
+	bool extraRetry(uint32_t now) const
+	{
+		// Half-rate beyond the normal retry horizon, leaving room for E1.
+		return seen && now - last >= 300 && now - last < 1000 &&
+		       ((now - last) / 4 % 2 == 0);
+	}
+};
+enum class Job : uint8_t { None, Session, Discovery, Scan };
+struct Scheduler {
+	Recovery link[4];
+	// Poll order may be phase-locked to alternate E1 types. Rotate each
+	// independently so a two- or four-bond search cannot starve a peer.
+	uint8_t cursor[2] = {};
+	int advertise(bool disc, uint8_t mask, int preferred, bool lock)
+	{
+		if (lock)
+			return preferred;
+		auto &pos = cursor[disc];
+		for (unsigned i = 0; i < 4; i++) {
+			const auto slot = pos;
+			pos = (pos + 1) & 3;
+			if (mask & (1u << slot))
+				return slot;
+		}
+		return -1;
+	}
+	bool rescue = false, tripped = false;
+	uint8_t failures = 0, reason = 0;
+	void fault(uint8_t kind)
+	{
+		if (!kind) {
+			failures = 0;
+			return;
+		}
+		if (failures < 255)
+			++failures;
+		if (rescue && failures >= 3 && !tripped) {
+			tripped = true;
+			reason = kind;
+		}
+	}
+	void reset()
+	{
+		tripped = false;
+		failures = reason = 0;
+	}
+	// Reserve room for the timeout, service latency and next TIMER compare.
+	Job choose(unsigned slot, bool connected, bool focus,
+		   uint32_t sessionAge, uint32_t discoveryAge, bool scan,
+		   bool small, bool large) const
+	{
+		if (slot >= 4 || !small)
+			return Job::None;
+		bool urgent = link[slot].priority();
+		bool e1 = sessionAge >= (connected ? (urgent ? 12u : 25u) :
+					 focus	   ? 12u :
+						     8u);
+		bool disc = discoveryAge >= (connected ? (urgent ? 64u : 200u) :
+					     focus     ? 40u :
+							 8u);
+		if (disc && large && (!e1 || discoveryAge > sessionAge))
+			return Job::Discovery;
+		if (e1)
+			return Job::Session;
+		if (scan && connected && !urgent && large)
+			return Job::Scan;
+		return Job::None;
+	}
+};
+inline Scheduler &scheduler()
+{
+	static Scheduler instance;
+	return instance;
+}
+inline void report(uint8_t *p, uint8_t slot)
+{
+	const auto &s = scheduler();
+	stats().save(p, slot, (s.rescue ? 1 : 0) | (s.tripped ? 2 : 0),
+		     s.reason);
+}
+}

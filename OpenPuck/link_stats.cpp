@@ -320,6 +320,11 @@ void linkStatsTick(uint32_t now)
 
 void linkStatsReset(uint32_t now)
 {
+	for (auto &slot : link6::stats().slot)
+		slot = link6::Timeline();
+	auto &st = link6::stats();
+	st.irq = st.watchdog = st.beacons = st.scans = st.urgent =
+		st.deferrals = 0;
 	memset(s_slot, 0, sizeof s_slot);
 	memset(s_gStut, 0, sizeof s_gStut);
 	memset(s_gConn, 0, sizeof s_gConn);

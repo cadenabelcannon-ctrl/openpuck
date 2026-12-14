@@ -6,7 +6,9 @@ enum PollMode : uint8_t { POLL_CONTROL, POLL_TURN, POLL_TIMED, POLL_ASYNC };
 
 inline PollMode pollMode(uint8_t value)
 {
-	return value <= POLL_ASYNC ? (PollMode)value : POLL_CONTROL;
+	// Keep wire values for old recordings. Retired B/C preferences use D.
+	return value >= POLL_TURN && value <= POLL_ASYNC ? POLL_ASYNC :
+							   POLL_CONTROL;
 }
 
 inline uint8_t pollS1(uint8_t pid)

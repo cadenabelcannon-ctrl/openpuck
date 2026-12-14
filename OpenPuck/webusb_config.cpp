@@ -616,7 +616,10 @@ static uint8_t g_statsFrame[2 + LS_FRAME_LEN];
 static uint8_t g_traceFrame[2 + LS_TRACE_LEN];
 static volatile bool g_traceReady;
 static volatile bool l5Ready;
-static uint8_t l5Frame[2 + 2 * link5::reportSize];
+static uint8_t l5Frame[2 + 2 * link5::reportSize + 12];
+static uint8_t l6Frame[2 + link6::recordSize];
+static volatile bool l6Ready;
+static_assert(sizeof l6Frame < CFG_TUD_VENDOR_TX_BUFSIZE, "Link6 frame");
 static_assert(sizeof l5Frame < CFG_TUD_VENDOR_TX_BUFSIZE, "Link5 frame");
 static volatile bool g_profReady = false, g_statsReady = false;
 static_assert(CFG_TUD_VENDOR_TX_BUFSIZE >= 2 + LS_FRAME_LEN,
@@ -707,6 +710,7 @@ static void webusbSofDrain(void)
 	webusbSendReady(g_profReady, g_profFrame, sizeof g_profFrame);
 	webusbSendReady(g_statsReady, g_statsFrame, sizeof g_statsFrame);
 	webusbSendReady(l5Ready, l5Frame, sizeof l5Frame);
+	webusbSendReady(l6Ready, l6Frame, sizeof l6Frame);
 	if (g_traceReady)
 		webusbSendReady(g_traceReady, g_traceFrame,
 				2u + g_traceFrame[1]);
@@ -920,7 +924,7 @@ void webusbPoll()
 			// 0x16 = test rumble (v21); extend this range whenever a new opcode is added, or the
 			// parser drops it as garbage and the handler below never runs.
 			if ((op < 0x01 || op > 0x1A) &&
-			    (op < 0x20 || op > 0x2C)) { // resync: drop one byte
+			    (op < 0x20 || op > 0x2D)) { // resync: drop one byte
 				memmove(buf, buf + 1, --n);
 				continue;
 			}
@@ -985,12 +989,37 @@ void webusbPoll()
 				if (op == 0x2A)
 					linkStatsReset(millis());
 				webusbBuildStats();
+			} else if (op == 0x2D && !l6Ready) {
+				l6Frame[0] = 0xb8;
+				l6Frame[1] = link6::recordSize;
+				if (g_lastSession[0] == 8)
+					memcpy(l6Frame + 2,
+					       g_lastSession + LS_V7_LEN,
+					       link6::recordSize);
+				else
+					memset(l6Frame + 2, 0,
+					       link6::recordSize);
+				__DMB();
+				l6Ready = true;
 			} else if (op == 0x2C && !l5Ready) {
 				l5Frame[0] = 0xb7;
-				l5Frame[1] = 2 * link5::reportSize;
+				l5Frame[1] = sizeof l5Frame - 2;
+				auto *info =
+					l5Frame + 2 + 2 * link5::reportSize;
+				const auto &sched = link6::scheduler();
+				info[0] = 6;
+				info[1] = sched.rescue;
+				info[2] = sched.tripped;
+				info[3] = sched.reason;
+				for (int j = 0; j < 4; ++j) {
+					info[4 + j] =
+						(uint8_t)sched.link[j].state;
+					info[8 + j] = link6::stats().irq >>
+						      (8 * j);
+				}
 				link5Report(l5Frame + 2);
 				auto *saved = l5Frame + 2 + link5::reportSize;
-				if (g_lastSession[0] == 7)
+				if (g_lastSession[0] >= 7)
 					memcpy(saved, g_lastSession + LS_V6_LEN,
 					       link5::reportSize);
 				else
@@ -1456,6 +1485,13 @@ void webusbPoll()
 					g_rfStatusRequest = true;
 					persist = false;
 					break;
+				case 105:
+					if (v <= 1) {
+						cfgExtWrite(CFG_EXT_RESCUE, v);
+						link6::scheduler().rescue = v;
+					} else
+						persist = false;
+					break;
 				case 104:
 					if (v < 64) {
 						cfgExtWrite(CFG_EXT_LINK5,
@@ -1469,7 +1505,8 @@ void webusbPoll()
 						persist = false;
 					break;
 				case 103:
-					if (v <= POLL_ASYNC) {
+					if (v == POLL_CONTROL ||
+					    v == POLL_ASYNC) {
 						cfgExtWrite(CFG_EXT_ENGINE, v);
 						link5SettingsChanged();
 						pollEngineReset();

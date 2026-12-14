@@ -109,7 +109,16 @@ static void rfChannelRetuneNoControllers(uint8_t ch, uint32_t)
 {
 	g_sessCh = ch;
 }
+#include "link6_channels.h"
+#include "link6_scheduler.h"
+static const int CFG_EXT_RESCUE = 6;
+static bool armSample6(uint8_t);
 #include "scanner.inc"
+static bool armSample6(uint8_t ch)
+{
+	endSample6(index(ch), l5Energy(ch), ms);
+	return true;
+}
 static void scanTests()
 {
 	radio.FREQUENCY = 80;

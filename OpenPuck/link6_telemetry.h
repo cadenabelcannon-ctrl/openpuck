@@ -1,0 +1,171 @@
+#pragma once
+#include <stdint.h>
+#include <string.h>
+
+namespace link6
+{
+constexpr unsigned recordSize = 240;
+constexpr uint16_t unknown = 65535;
+inline uint16_t msOffset(uint32_t delta)
+{
+	return delta / 1000 >= unknown ? unknown - 1 : delta / 1000;
+}
+struct Gap {
+	uint32_t start = 0;
+	uint16_t miss = unknown, bad = unknown, valid = unknown,
+		 fresh = unknown, usb = unknown, stable = unknown, attempts = 0,
+		 longest = 0;
+	uint8_t channel = 0, flags = 0;
+};
+struct Timeline {
+	Gap current, history[8];
+	uint32_t last = 0, wall = 0, previous = 0, count = 0, longLoss = 0;
+	uint32_t ages[65] = {}, samples = 0;
+	uint8_t steady = 0;
+	uint32_t lastGapUs = 0;
+	bool usbPending = false;
+	bool seen = false, probing = false;
+	void attempt(uint32_t launch, uint32_t end, uint32_t now, uint8_t ch,
+		     bool timeout, bool corrupt, bool valid, bool fresh,
+		     bool retry, bool handoff)
+	{
+		if (seen && now - wall < 3000u) {
+			auto &g = current;
+			if (probing) {
+				const auto spacing = launch - previous;
+				if (spacing > g.longest)
+					g.longest = spacing >= 65535 ? 65535 :
+								       spacing;
+			}
+			previous = launch;
+			probing = true;
+			if (!g.attempts)
+				g.channel = ch;
+			++g.attempts;
+			if (retry)
+				g.flags |= 1;
+			if (handoff)
+				g.flags |= 2;
+			if (timeout && g.miss == unknown)
+				g.miss = msOffset(end - last);
+			if (corrupt && g.bad == unknown)
+				g.bad = msOffset(end - last);
+			if (valid && g.valid == unknown)
+				g.valid = msOffset(end - last);
+		}
+		if (!fresh)
+			return;
+		if (seen) {
+			uint32_t elapsed = end - last;
+			if (now - wall >= 3000u || elapsed >= 2500000u) {
+				++longLoss;
+				usbPending = false;
+				steady = 0;
+			} else if (elapsed >= 100000u) {
+				current.fresh = msOffset(elapsed);
+				current.start = wall;
+				lastGapUs = last;
+				usbPending = true;
+				history[count++ % 8] = current;
+				steady = 1;
+			} else if (steady) {
+				if (elapsed > 12000u)
+					steady = 1;
+				else if (++steady >= 5) {
+					auto &g = history[(count - 1) % 8];
+					g.stable = msOffset(end - lastGapUs);
+					steady = 0;
+				}
+			}
+		}
+		seen = true;
+		last = end;
+		wall = now;
+		current = Gap();
+	}
+	void queued(uint32_t age, uint32_t queueUs)
+	{
+		if (!seen)
+			return;
+		++samples;
+		++ages[age < 16000u ? age / 250u : 64u];
+		if (count && usbPending) {
+			auto &g = history[(count - 1) % 8];
+			g.usb = msOffset(queueUs - lastGapUs);
+			usbPending = false;
+		}
+	}
+	uint16_t quantile(unsigned permille) const
+	{
+		if (!samples)
+			return 0;
+		uint64_t n = 0;
+		for (unsigned i = 0; i < 65; i++) {
+			n += ages[i];
+			if (n * 1000u >= (uint64_t)samples * permille)
+				return i == 64 ? unknown : (i + 1) * 250;
+		}
+		return 0;
+	}
+};
+struct Stats {
+	Timeline slot[4];
+	uint32_t irq = 0, watchdog = 0, beacons = 0, scans = 0, urgent = 0,
+		 deferrals = 0;
+	// Versioned TLVs. Timestamps in each gap are relative to last good input.
+	void save(uint8_t *out, unsigned k, uint8_t flags, uint8_t fault) const
+	{
+		memset(out, 0, recordSize);
+		if (k >= 4)
+			return;
+		auto &s = slot[k];
+		uint8_t *p = out;
+		auto u16 = [&](uint16_t x) {
+			*p++ = x;
+			*p++ = x >> 8;
+		};
+		auto u32 = [&](uint32_t x) {
+			u16(x);
+			u16(x >> 16);
+		};
+		*p++ = 1;
+		*p++ = 1;
+		*p++ = 42;
+		*p++ = flags;
+		*p++ = fault;
+		u32(s.count);
+		u32(s.longLoss);
+		u32(irq);
+		u32(watchdog);
+		u32(beacons);
+		u32(scans);
+		u32(urgent);
+		u32(deferrals);
+		u16(s.quantile(500));
+		u16(s.quantile(990));
+		u16(s.quantile(999));
+		u16(s.samples > 65535 ? 65535 : s.samples);
+		for (unsigned i = 0; i < 8 && i < s.count; i++) {
+			const auto &g = s.history[(s.count - 1 - i) % 8];
+			*p++ = 2;
+			*p++ = 22;
+			u32(g.start);
+			u16(g.miss);
+			u16(g.bad);
+			u16(g.valid);
+			u16(g.fresh);
+			u16(g.usb);
+			u16(g.stable);
+			u16(g.attempts);
+			u16(g.longest);
+			*p++ = g.channel;
+			*p++ = g.flags;
+		}
+	}
+};
+inline Stats &stats()
+{
+	static Stats instance;
+	return instance;
+}
+}

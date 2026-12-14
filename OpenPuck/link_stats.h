@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include "poll_plan.h"
 #include "link5.h"
+#include "link6_scheduler.h"
 
 #define LS_STUTTER_MS 40u
 #define LS_FREEZE_MS 100u
@@ -42,7 +43,8 @@ void link3Launch(uint8_t slot, uint32_t slip);
 void link3Queued(uint8_t slot, uint32_t age);
 void link3Overflow(uint8_t slot);
 #define LS_V6_LEN (LS_SNAPSHOT_LEN + LS_TRACE_LEN)
-#define LS_RECORD_LEN (LS_V6_LEN + link5::reportSize)
+#define LS_V7_LEN (LS_V6_LEN + link5::reportSize)
+#define LS_RECORD_LEN (LS_V7_LEN + link6::recordSize)
 extern uint8_t g_lastSession[LS_RECORD_LEN];
 void linkStatsTrace(uint8_t *out, uint8_t slot);
 void linkStatsSnapshot(uint8_t *out, uint8_t slot, uint8_t channel,

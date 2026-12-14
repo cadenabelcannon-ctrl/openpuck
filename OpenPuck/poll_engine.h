@@ -2,18 +2,16 @@
 #include "poll_plan.h"
 #include "link3.h"
 
-// B/C require one bond. D searches all stored Switch Pro slots.
-// Link3 holds the radio across loop iterations until pollAsyncRead completes.
+// D searches all stored Switch Pro slots.
+// Link6 holds the radio across loop iterations until pollAsyncRead completes.
 PollMode pollEngineSelect(bool eligible, bool switchPro);
 bool pollEngineDue(uint32_t elapsedUs);
 bool pollEngineRoom(uint32_t budgetUs);
 bool pollEngineFinish(uint8_t slot, bool replied);
-void pollEngineControl(uint8_t slot, bool fresh);
 uint8_t pollEngineStatus();
 void pollEngineReset();
 
 enum PollReply : uint8_t { POLL_MISS, POLL_BAD_CRC, POLL_RECEIVED };
-PollReply pollEngineExchange(uint8_t s1, uint32_t window, bool retry);
 
 struct Link3Result {
 	PollReply reply;

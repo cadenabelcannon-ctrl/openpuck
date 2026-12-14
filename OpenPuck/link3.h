@@ -3,7 +3,16 @@
 #pragma once
 #include "poll_plan.h"
 
-enum class Link3Stage : uint8_t { Idle, Poll, Retry, Relay };
+enum class Link3Stage : uint8_t {
+	Idle,
+	Poll,
+	Retry,
+	Relay,
+	Beacon,
+	Discovery,
+	Handoff,
+	Survey
+};
 
 // D serves one active controller. Search every stored pairing at
 // startup and after loss, without probing idle slots during play.
