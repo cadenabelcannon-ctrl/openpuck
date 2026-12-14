@@ -10,7 +10,16 @@ struct Gap {
 	uint8_t channel, rssi, misses, repeats;
 };
 
+struct Link4Band {
+	uint32_t polls, fresh;
+	uint8_t channel;
+};
 struct LsSlot {
+	uint32_t attempts, timeouts, crc, retries, saves, episodes,
+		lastFreezeEnd, signalN, changes;
+	uint64_t signalSum;
+	uint8_t weakest, strongest;
+	Link4Band bands[5];
 	Gap trace[8];
 	uint32_t cycles[4], recoveries;
 	uint32_t slips, slipMax, queued, ageMax, overflow, faults;
@@ -122,6 +131,44 @@ void linkStatsUsbQueued(uint8_t slot, uint32_t now)
 	s.lastUsb = now;
 }
 
+// Count physical E3 attempts separately from logical poll cycles.
+// Ignore searches for powered-off controllers and relay traffic.
+void link4Attempt(uint8_t slot, uint8_t ch, bool timeout, bool crc, bool retry,
+		  bool fresh, uint32_t now)
+{
+	if (slot >= NSLOT)
+		return;
+	auto &s = s_slot[slot];
+	if (!fresh && (!s.haveFresh || now - s.lastFreshMs >= 1000u))
+		return;
+	s.attempts++;
+	s.timeouts += timeout;
+	s.crc += crc;
+	s.retries += retry;
+	s.saves += retry && fresh;
+	if (fresh) {
+		const uint8_t db = g_linkRssi[slot];
+		if (db) {
+			s.signalSum += db;
+			s.signalN++;
+			if (db > s.weakest)
+				s.weakest = db;
+			if (!s.strongest || db < s.strongest)
+				s.strongest = db;
+		}
+		if (s.haveFresh && s.lastChannel != ch)
+			s.changes++;
+	}
+	for (auto &b : s.bands) {
+		if (b.channel && b.channel != ch)
+			continue;
+		b.channel = ch;
+		b.polls += !retry;
+		b.fresh += fresh;
+		break;
+	}
+}
+
 bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
 		   uint8_t channel, PollMode mode, bool recovery)
 {
@@ -161,8 +208,13 @@ bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
 	} else if (s.haveFresh && gap >= LS_STUTTER_MS) {
 		if (s.secStut < 0xFF)
 			s.secStut++;
-		if (gap >= LS_FREEZE_MS && s.secFrz < 0xFF)
+		if (gap >= LS_FREEZE_MS && s.secFrz < 0xFF) {
 			s.secFrz++;
+			if (!s.episodes ||
+			    s.lastFreshMs - s.lastFreezeEnd >= 2000u)
+				s.episodes++;
+			s.lastFreezeEnd = now;
+		}
 		if (gap > s.secWorst)
 			s.secWorst = (uint16_t)gap;
 		if (s.handoff)
@@ -319,7 +371,7 @@ void linkStatsTrace(uint8_t *out, uint8_t slot)
 {
 	const LsSlot &s = s_slot[slot];
 	memset(out, 0, LS_TRACE_LEN);
-	out[0] = 3;
+	out[0] = 4;
 	out[1] = s.count;
 	put16(out + 2, s.usbWorst);
 	put16(out + 4, s.usbFreezes);
@@ -346,7 +398,23 @@ void linkStatsTrace(uint8_t *out, uint8_t slot)
 	q = put32(q, s.queued ? s.ages / s.queued : 0);
 	q = put32(q, s.ageMax);
 	q = put32(q, s.overflow);
-	put32(q, s.faults);
+	q = put32(q, s.faults);
+	q = put32(q, s.attempts);
+	q = put32(q, s.timeouts);
+	q = put32(q, s.crc);
+	q = put32(q, s.retries);
+	q = put32(q, s.saves);
+	q = put32(q, s.episodes);
+	q = put32(q, s.signalN);
+	q = put32(q, s.signalN ? s.signalSum * 10 / s.signalN : 0);
+	*q++ = s.strongest;
+	*q++ = s.weakest;
+	q = put32(q, s.changes);
+	for (const auto &b : s.bands) {
+		*q++ = b.channel;
+		q = put32(q, b.polls);
+		q = put32(q, b.fresh);
+	}
 }
 
 static uint8_t *putGaps(uint8_t *q, const LsSlot &s)

@@ -134,3 +134,41 @@ class HitchPolicy {
 	float m_rateBefore = 0; // per minute, on the channel we left
 	uint32_t m_lastDecayMs = 0;
 };
+
+// Only fill an empty journal shortlist. Ambient samples are magnitudes
+// of negative dBm, so a larger number means a quieter channel.
+struct Link4Targets {
+	uint64_t good = 0;
+	uint8_t probe = 0, quiet = 0, distance = 0;
+	void add(uint8_t current, uint8_t ch, bool proven, bool unknown,
+		 bool failed, uint8_t noise)
+	{
+		if (current == ch || failed || ch < HP_CH_MIN ||
+		    ch > HP_CH_MAX || (ch & 1))
+			return;
+		if (proven) {
+			good |= channelBit(ch);
+			return;
+		}
+		uint8_t delta = current > ch ? current - ch : ch - current;
+		if (!unknown || delta <= 10)
+			return;
+		if (!probe || noise > quiet ||
+		    (noise == quiet && delta > distance)) {
+			probe = ch;
+			quiet = noise;
+			distance = delta;
+		}
+	}
+	static uint64_t channelBit(uint8_t ch)
+	{
+		return 1ULL << ((ch - HP_CH_MIN) / 2);
+	}
+	uint64_t shortlist(bool allowProbe, uint32_t recent) const
+	{
+		if (good)
+			return good;
+		return allowProbe && recent >= 3 && probe ? channelBit(probe) :
+							    0;
+	}
+};

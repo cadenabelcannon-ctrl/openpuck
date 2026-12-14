@@ -987,7 +987,9 @@ void webusbPoll()
 							  LS_TRACE_V1_LEN :
 						  g_lastSession[0] == 3 ?
 							  LS_TRACE_V2_LEN :
-							  LS_TRACE_LEN;
+						  g_lastSession[0] == 6 ?
+							  LS_TRACE_LEN :
+							  LS_TRACE_V3_LEN;
 				memcpy(g_traceFrame + 2,
 				       g_lastSession + LS_SNAPSHOT_LEN,
 				       LS_TRACE_LEN);

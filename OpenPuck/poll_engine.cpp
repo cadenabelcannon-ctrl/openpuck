@@ -324,7 +324,10 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	const uint32_t target = plan.next;
 	const bool tracked = plan.valid;
 	window3.launch = main ? plan.schedule(now, PollPlan::asyncLead) :
-				now + PollPlan::guard;
+				now + PollPlan::guard +
+					 (c.stage == Link3Stage::Retry ?
+						  c.retryOffset :
+						  0);
 	window3.deadline = window3.launch + span;
 	NRF_TIMER1->CC[0] = window3.launch;
 	NRF_TIMER1->CC[2] = window3.deadline;

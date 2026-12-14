@@ -101,7 +101,7 @@ static void testTrace()
 	g_linkRssi[0] = 75;
 	linkStatsPoll(0, true, true, 1100, 52);
 	linkStatsTrace(trace, 0);
-	assert(trace[0] == 3 && trace[1] == 1 && trace[6] == 1);
+	assert(trace[0] == 4 && trace[1] == 1 && trace[6] == 1);
 	assert(word(trace + 2) == 100 && word(trace + 4) == 1);
 	assert(trace[8] == 1 && word(trace + 12) == 100);
 	assert(trace[14] == 18 && trace[15] == 62);
@@ -208,7 +208,7 @@ static void testMidSessionFailure(PollMode mode)
 static void testExposure()
 {
 	uint8_t trace[LS_TRACE_LEN];
-	static_assert(LS_TRACE_LEN == 136, "extended trace");
+	static_assert(LS_TRACE_LEN == 232, "extended trace");
 	linkStatsReset(0);
 	linkStatsPoll(0, false, false, 4);
 	linkStatsPoll(0, true, true, 8);
@@ -342,15 +342,57 @@ static void testAsync()
 	link3Fault(1);
 	uint8_t t[LS_TRACE_LEN];
 	linkStatsTrace(t, 1);
-	assert(t[0] == 3 && word(t + 104) == 1 && word(t + 108) == 1 &&
+	assert(t[0] == 4 && word(t + 104) == 1 && word(t + 108) == 1 &&
 	       word(t + 112) == 27);
 	assert(word(t + 116) == 2 && word(t + 120) == 100 &&
 	       word(t + 124) == 111);
 	assert(word(t + 128) == 1 && word(t + 132) == 1);
 }
 
+static void testLink4()
+{
+	Link4Targets p;
+	p.add(80, 80, true, false, false, 0);
+	p.add(80, 76, false, true, false, 99);
+	p.add(80, 52, false, true, true, 99);
+	p.add(80, 42, false, false, false, 99);
+	assert(!p.shortlist(true, 5));
+	p.add(80, 18, false, true, false, 72);
+	p.add(80, 46, false, true, false, 88);
+	assert(!p.shortlist(false, 5) && !p.shortlist(true, 2));
+	assert(p.shortlist(true, 3) == p.channelBit(46));
+	p.add(80, 34, true, false, false, 60);
+	assert(p.shortlist(true, 6) == p.channelBit(34));
+	assert(Link3Cycle::focus(999) && !Link3Cycle::focus(1000));
+	linkStatsReset(0);
+	uint8_t t[LS_TRACE_LEN];
+	link4Attempt(0, 80, true, false, false, false, 4);
+	g_linkRssi[0] = 70;
+	link4Attempt(0, 80, false, false, false, true, 8);
+	linkStatsPoll(0, true, true, 8, 80, POLL_ASYNC);
+	link4Attempt(0, 80, false, true, false, false, 12);
+	g_linkRssi[0] = 80;
+	link4Attempt(0, 80, false, false, true, true, 14);
+	linkStatsPoll(0, true, true, 14, 80, POLL_ASYNC);
+	link4Attempt(0, 80, true, false, false, false, 18);
+	for (uint32_t ms = 18; ms <= 2500; ms += 4) {
+		bool fresh = ms == 118 || ms == 222 ||
+			     (ms > 222 && ms <= 2302) || ms == 2498;
+		linkStatsPoll(0, fresh, fresh, ms, 80, POLL_ASYNC);
+	}
+	link4Attempt(0, 52, false, false, false, true, 2504);
+	linkStatsTrace(t, 0);
+	assert(t[0] == 4 && word(t + 136) == 5 && word(t + 140) == 1 &&
+	       word(t + 144) == 1);
+	assert(word(t + 148) == 1 && word(t + 152) == 1 && word(t + 156) == 2);
+	assert(word(t + 160) == 3 && word(t + 164) == 766 && t[168] == 70 &&
+	       t[169] == 80);
+	assert(t[170] == 1 && t[174] == 80 && t[175] == 3 && t[179] == 2 &&
+	       t[183] == 52);
+}
 int main()
 {
+	testLink4();
 	testAsync();
 	testCounters();
 	testTrace();
