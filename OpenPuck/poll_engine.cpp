@@ -266,6 +266,11 @@ uint32_t pollAsyncClock()
 	return ticks();
 }
 
+bool pollSurveyClock()
+{
+	return !armed3 && startClock();
+}
+
 bool pollAsyncSelected()
 {
 	return active == POLL_ASYNC && clockStarted && !asyncHealth.backoff &&

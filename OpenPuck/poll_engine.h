@@ -24,3 +24,4 @@ bool pollAsyncArm(const Link3Cycle &cycle, const uint8_t *data, uint8_t len);
 bool pollAsyncRead(Link3Result &result);
 bool pollAsyncSelected();
 uint32_t pollAsyncClock();
+bool pollSurveyClock();

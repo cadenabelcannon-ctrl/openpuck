@@ -87,6 +87,8 @@ static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
 	++g_rfHopInputReportSeq[k];
 	return 46;
 }
+#include "link5.h"
+static link5::Control l5;
 #include "dispatch.inc"
 
 static void testSwitchSession()
@@ -101,6 +103,8 @@ static void testSwitchSession()
 		// Start on controller 3. Inject three short fades, then a
 		// two-second loss. Only controller 1 answers after the loss.
 		ms = 5000 + n * 4;
+		if (n == 1800)
+			l5.flags = link5::Timing;
 		at(n ? target - 1750 : target - 24);
 		// After 250 silent periods (1 s) scanning resumes.
 		expectedSlot = n < 2	 ? n :
@@ -118,14 +122,17 @@ static void testSwitchSession()
 			assert(++attempts <= 2);
 			if (attempts == 2) {
 				assert(timer.CC[0] ==
-				       us + 24 + cycle3.spread());
+				       us + 24 +
+					       (n < 1800 ? cycle3.spread() :
+							   cycle3.retryOffset));
 				assert(timer.CC[2] - target < 4000);
 			}
 			at(timer.CC[0]);
 			event(timer.EVENTS_COMPARE[0]);
 			at(us + 92);
 			end();
-			if (good) {
+			if (good &&
+			    !(n >= 1800 && n % 8 == 0 && attempts == 1)) {
 				at(us + 290);
 				radio.EVENTS_CRCOK = 1;
 				end();
@@ -139,6 +146,10 @@ static void testSwitchSession()
 		clean();
 		target += 4000;
 	}
+	unsigned rescued = 0;
+	for (auto hits : l5.retry.wins)
+		rescued += hits;
+	assert(rescued == 400);
 	assert(counts[POLL_ASYNC] == 5000 && !counts[0] && !counts[1] &&
 	       !counts[2]);
 	assert(!failures && bursts == 4 && captures > 4400 && g_curSlot == 0);

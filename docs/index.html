@@ -287,6 +287,20 @@
     #mainTabs{display:flex} #mainTabs .slot-tab{flex:1;justify-content:center;padding:7px 8px}
     .modegroups{grid-template-columns:minmax(0,1fr)}
   }
+
+  #l5Box{margin:14px 0 18px;border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--bg)}
+  #l5Box h3{margin:0 0 4px;font-size:16px}
+  #l5Box .row{gap:8px;flex-wrap:wrap}
+  .l5options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:6px 22px;margin-top:12px}
+  .l5options label{display:flex;gap:10px;align-items:center;justify-content:space-between;width:100%;font-size:13px;min-height:40px}
+  .l5options label small{display:block;font-size:11px;font-weight:400;color:var(--muted);margin-top:3px}
+  .l5Plot{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;margin:12px 0 6px;font-size:11px;text-align:center;font-variant-numeric:tabular-nums}
+  .l5Plot b{font-weight:500;display:block;border:1px solid transparent;padding:4px 0;border-radius:6px}
+  .l5Plot b.current{border-color:var(--acc);color:var(--acc)}
+  .l5Plot i{display:block;position:relative;height:42px;margin:4px;background:#8088a020;border-radius:3px}
+  .l5Plot em{display:block;position:absolute;bottom:0;width:100%;background:#8497bb;border-radius:3px}
+  .l5Plot .current em{background:var(--acc)}
+  @media(max-width:650px){.l5Plot{grid-template-columns:repeat(7,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -511,11 +525,20 @@
       <section id="lsDetail" class="hide">
         <div class="colhead" style="margin-top:18px">Input gaps since reset</div>
         <p class="note" id="lsGaps"></p>
-        <div class="row setting">
+        <div class="row setting" id="l5Legacy">
           <label style="width:auto;flex-basis:auto" for="lsAdaptive">Hitch-driven channel moves</label>
           <button class="tog" id="lsAdaptive" role="switch" aria-checked="false">off</button>
         </div>
         <p class="note" id="l4Policy">Connect the puck to check channel options.</p>
+        <section id="l5Box" class="hide">
+          <div class="row"><h3>Link5 radio</h3><span class="chip ok" id="l5Mode"></span></div>
+          <p class="note" id="l5Hint" aria-live="polite"></p>
+          <div class="row"><button id="l5Auto" class="primary">Cabinet Auto</button><button id="l5NoHop">Retry + scan only</button><button id="l5Base">Link4 baseline</button></div>
+          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Measure 14 channels at power-up.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Learn retry timing<small>Favor delays that recover fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Learn retry timing"></button></label><label for="l5b32"><span>Measured channel moves<small>Require a 6 dB advantage for new trials.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Check delivery after a trial move.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
+          <p class="note">Changes save immediately. Startup scan and channel memory apply on the next boot. Standard loss recovery stays active in all presets. Link4 baseline uses fixed retry offsets and no extra scans or hitch moves.</p>
+          <div class="colhead">Current boot · Radio conditions</div>
+          <div id="l5Live" class="l5Plot"></div><div class="note" id="l5LiveInfo"></div>
+        </section>
         <div id="lsEngineBox" class="hide">
           <div class="row setting" style="flex-wrap:wrap">
             <label style="width:auto;flex-basis:auto" for="lsEngine">Switch Pro polling</label>
@@ -544,6 +567,7 @@
           </div>
           <div id="lsSavedInfo" style="line-height:1.55;margin-top:8px"></div>
           <div id="lsSavedGaps" class="note"></div>
+          <section class="hide" id="l5Result"><div class="colhead" style="margin-top:16px">Saved Switch session · Radio conditions</div><div id="l5Plot" class="l5Plot"></div><div class="note">Taller bars indicate quieter measured conditions. The outline marks the final channel. Values are background energy in dBm. A dash means insufficient recent measurements.</div></section>
           <div id="lsTrace" class="note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
         </div>
         <div class="row" style="gap:8px">
@@ -2618,8 +2642,8 @@ function parseStats(f){
     const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
     for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
     if(f.length>=253) d.engine=f[252];
-    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4 || f[230]===5 || f[230]===6) && d.engine!=null)) && f[231]<4)
-      d.saved={independent:f[230]>=5,slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
+    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4 || f[230]===5 || f[230]===6 || f[230]===7) && d.engine!=null)) && f[231]<4)
+      d.saved={record:f[230],independent:f[230]>=5,slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
         st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
   }
   return d;
@@ -2679,6 +2703,48 @@ function traceText(f,strict=false){
   }
   return lines.join("\n");
 }
+const l5Keys=[1,2,4,32,8,16];
+function l5Name(flags){return flags===63?"Cabinet Auto":flags===7?"Retry + scan only":flags===0?"Link4 baseline":"Custom";}
+function readL5(f){
+  if(f?.length!==108||f[0]!==1||f[1]>63)return null;
+  const a={flags:f[1],start:f[2],preferred:f[3],sweeps:f[4],trials:f[5],moves:f[6],returns:f[7],failed:f[8],from:f[9],to:f[10],oldDb:f[11],newDb:f[12],state:f[13],previous:f[14],ch:f[15],samples:u32(f,16),errors:u32(f,20),channels:[],arms:[]};
+  for(let b=56;b<98;b+=3)a.channels.push({ch:f[b],db:f[b+1],n:f[b+2]});
+  for(let b=24;b<56;b+=8)a.arms.push([u32(f,b),u32(f,b+4)]);
+  return a;
+}
+function l5Summary(a){
+  const db=x=>x?"−"+x:"—", options=["startup","background","timing","moves","rollback","memory"].filter((_,i)=>a.flags&l5Keys[i]);
+  const lines=["Link5 · "+l5Name(a.flags)+" · "+(options.join(", ")||"All extras off"),
+    "Startup Ch "+(a.start||"—")+" · "+a.sweeps+" full startup sweeps · "+a.samples+" samples · "+a.errors+" failed samples",
+    "Channel trials "+a.trials+" · Completed moves "+a.moves+" (including "+a.returns+" returns) · Unsuccessful "+a.failed+" · "+(["monitoring","move requested","evaluating","return pending"][a.state]||"unknown"),
+    "Previous preference "+(a.previous||"—")+" · Next preference "+(a.preferred||"—")];
+  if(a.from)lines.push("Last request Ch "+a.from+" → "+a.to+" · Background "+db(a.oldDb)+" → "+db(a.newDb)+" dBm");
+  lines.push("Fresh replies / retries by added delay · "+a.arms.map(([n,w],i)=>(i*160)+" µs "+w+"/"+n).join(" · "));
+  lines.push("Background dBm by channel · "+a.channels.map(c=>c.ch+" "+db(c.db)).join(" · "));
+  return lines.join("\n");
+}
+function plotL5(el,a){
+  el.innerHTML=a.channels.map(c=>'<b class="'+(c.ch===a.ch?'current':'')+'" title="Channel '+c.ch+' · '+c.n+' samples">'+c.ch+'<i><em style="height:'+(c.db?Math.min(100,Math.max(5,(c.db-40)*1.45)):0)+'%"></em></i>'+(c.db?'−'+c.db:'—')+'</b>').join('');
+}
+function showL5(d){
+  const a=d.link5, active=!!(d.flags&128)&&(d.engine&3)===3;
+  $("#l5Box").classList.toggle("hide",!active);
+  $("#l5Legacy").classList.toggle("hide",active);
+  $("#l4Policy").classList.toggle("hide",active);
+  $("#l5Result").classList.toggle("hide",!d.saved?.link5);
+  if(d.saved?.link5)plotL5($("#l5Plot"),d.saved.link5);
+  if(!active)return;
+  $("#l5Mode").textContent=a?l5Name(a.flags):"Waiting for radio data";
+  $("#l5Hint").textContent=!a?"Waiting for a complete status frame.":lastP?.[1]!==4?"Select Switch Pro + gyro to run Link5.":(a.flags&32)&&!(a.flags&3)?"Scans are off. New trials require recent measurements.":"Cabinet Auto enables all six options. Use one controller at a time.";
+  for(const bit of l5Keys){
+    const b=$("#l5b"+bit),on=!!(a?.flags&bit);
+    b.classList.toggle("active",on); b.setAttribute("aria-checked",String(on));
+  }
+  if(a){
+    plotL5($("#l5Live"),a);
+    $("#l5LiveInfo").textContent=a.sweeps+" startup sweeps · "+a.samples+" samples · "+a.errors+" failed samples · Taller is quieter (dBm). Outlined channel is active.";
+  }else{$("#l5Live").innerHTML="";$("#l5LiveInfo").textContent="";}
+}
 async function readLinkStats(){
   await send([0x29]);
   const d=parseStats(await readFrame(0xB5,110));
@@ -2691,6 +2757,15 @@ async function readLinkStats(){
       if(f[0]===4 && u32(f,104)) d.saved.radio={episodes:u32(f,156),mean:u32(f,164),recovered:u32(f,152),retries:u32(f,148)};
       d.saved.recoveries=u32(f,100);
       d.saved.usbMax=f[6]?u16(f,2):null;
+    }
+  }
+  if(d?.flags&128){
+    await send([0x2C]);
+    const extra=await readFrame(0xB7,216);
+    d.link5=readL5(extra?.slice(0,108));
+    if(d.saved?.record===7){
+      d.saved.link5=readL5(extra?.slice(108));
+      d.saved.trace=(d.saved.trace||"").replace("Link4 · ","Link5 · ")+"\n"+(d.saved.link5?l5Summary(d.saved.link5):"Link5 detail unavailable. Reconnect and copy again.");
     }
   }
   return d;
@@ -2711,8 +2786,8 @@ function showLinkDetails(d,s){
   $("#lsEngineBox").classList.toggle("hide",d.engine==null);
   if(d.engine!=null){
     const supportsD=!!(d.engine&128), link4=!!(d.flags&64);
-    $("#lsLink3").textContent=link4?"D · Link4 adaptive retries":"D · Link3 asynchronous";
-    $("#l4Title").textContent=link4?"Link4 · 4 ms polls with staggered retries":"Link3 · Asynchronous polling";
+    $("#lsLink3").textContent=(d.flags&128)?"D · Link5 adaptive radio":link4?"D · Link4 adaptive retries":"D · Link3 asynchronous";
+    $("#l4Title").textContent=(d.flags&128)?"Link5 · 4 ms polling with independent recovery":link4?"Link4 · 4 ms polls with staggered retries":"Link3 · Asynchronous polling";
     $("#l4Policy").textContent=link4?"Off keeps standard recovery. On allows moves after repeated missed replies and 0.5 s of neutral controls. D can try one untested channel per boot if there is no eligible journal-rated good alternative.":"When enabled, moves require neutral controls and a channel rated good in the RF journal.";
     $("#lsLink3").disabled=$("#lsLink3").hidden=!supportsD;
     $("#lsDInfo").classList.toggle("hide",!supportsD);
@@ -2727,7 +2802,7 @@ function showLinkDetails(d,s){
       [lastP?.[1]===4,"Switch Pro + gyro","Select Switch Pro + gyro"],
       [lastP?.[22]===1,"Remember last mode on","Turn on Remember last mode"],
       [bonds>0 && (strict || mode===0 || bonds===1),bonds+" pairing"+(bonds===1?"":"s")+(strict?" · D supported":""),bonds?"Multiple pairings · A only":"Pair a controller"],
-      [!enabled,"Hitch moves off","Hitch moves on"]
+      [(d.flags&128)&&strict||!enabled,enabled?"Measured moves on":"Hitch moves off","Hitch moves on"]
     ];
     $("#lsSetup").innerHTML=checks.map(([ok,yes,no])=>'<span class="chip '+(ok?"ok":"warn")+'">'+(ok?yes:no)+'</span>').join("");
     const recent=d.slots.map((x,k)=>x.up && x.lastEngine>=0 && x.lastEngine<4?"Controller "+(k+1)+" · last input on "+("ABCD"[x.lastEngine]):"").filter(Boolean);
@@ -2735,6 +2810,7 @@ function showLinkDetails(d,s){
       (mode && bonds>1 && !strict?" · Multiple pairings force A.":"")+
       (r2 && recent.length?" · "+recent.join(" · "):"");
   }
+  showL5(d);
   const saved=d.saved;
   const actual=$("#lsActual"), counts=saved?.cycles, total=counts?.reduce((a,b)=>a+b,0)||0;
   actual.classList.toggle("hide",!total);
@@ -2789,6 +2865,21 @@ $("#lsEngine").onchange=async()=>{
   }catch(e){ toast("Could not confirm polling mode",true); }
   finally{ sel.disabled=false; sel.value=String((lsData?.engine||0)&3); }
 };
+let l5Writing=false;
+async function writeL5(flags){
+  if(l5Writing||!dev||!lsData?.link5||isDongle||backupBusy||rfBusy||rfBuilderActive)return toast("Radio busy. Try again.",true);
+  l5Writing=true;
+  try{
+    const d=await xchg(async()=>{await send([0x02,104,flags]);if(!await readBlob())return null;return readLinkStats();});
+    if(d)applyStats(d);
+    if(d?.link5?.flags===flags)toast("Radio settings confirmed");
+    else toast("Could not confirm radio settings",true);
+  }finally{l5Writing=false;}
+}
+for(const bit of l5Keys)$("#l5b"+bit).onclick=()=>writeL5((lsData?.link5?.flags||0)^bit);
+$("#l5Auto").onclick=()=>writeL5(63);
+$("#l5NoHop").onclick=()=>writeL5(7);
+$("#l5Base").onclick=()=>writeL5(0);
 $("#lsAdaptive").onclick=async()=>{
   if(!lsData?.extended || !dev || isDongle || backupBusy || rfBusy || rfBuilderActive) return;
   const button=$("#lsAdaptive"), wanted=!(lsData.flags&16);
