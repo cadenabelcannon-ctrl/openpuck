@@ -24,7 +24,8 @@ struct Store {
 		return true;
 	}
 } InternalFS;
-static bool shortWrite, online;
+static bool shortWrite, online, playing;
+#define INPUT_IDLE_QUIET_MS 2000u
 struct File {
 	std::string path;
 	explicit File(Store &)
@@ -69,7 +70,7 @@ static uint32_t millis()
 }
 static bool inputIdleQuiet()
 {
-	return !online;
+	return !playing;
 }
 static bool anySlotLinkUp()
 {
@@ -110,20 +111,20 @@ int main()
 	radioStartSafety();
 	for (int i = 0; i < 2499; i++)
 		radioBeat(1, 1, 52, false);
-	bootSafetyTask();
+	bootSafetyTask(false);
 	assert(!armedForBoot);
 	radioBeat(1, 1, 52, false);
-	bootSafetyTask();
+	bootSafetyTask(false);
 	assert(armedForBoot);
 	radioPanelActive();
-	bootSafetyTask();
+	bootSafetyTask(false);
 	assert(!armedForBoot);
 	radioBoot();
 	radioStartSafety();
 	assert(!s.tripped);
 	for (int i = 0; i < 2500; i++)
 		radioBeat(1, 1, 52, false);
-	bootSafetyTask();
+	bootSafetyTask(false);
 	radioBoot();
 	radioStartSafety();
 	assert(s.tripped && s.reason == 5);
@@ -145,9 +146,40 @@ int main()
 	assert(!s.tripped && info[8] == RR_WATCHDOG && info[12] == 52);
 	for (int i = 0; i < 2500; i++)
 		radioBeat(1, 1, 52, false);
-	bootSafetyTask();
+	bootSafetyTask(false);
+	now = 0xfffffff0u;
+	online = true;
+	for (unsigned i = 0; i < 500; ++i) {
+		radioBeat(2, 1, 52, true);
+		bootSafetyTask(false);
+		assert(armedForBoot && InternalFS.files.count(marker));
+		now += 4;
+	}
+	playing = true;
 	radioBeat(2, 1, 52, true);
-	bootSafetyTask();
+	bootSafetyTask(false);
+	assert(armedForBoot);
+	now += 2000;
+	playing = false;
+	bootSafetyTask(false);
+	assert(armedForBoot);
+	for (unsigned i = 0; i <= 500; ++i) {
+		radioBeat(2, 1, 52, true);
+		bootSafetyTask(false);
+		assert(armedForBoot == (i < 500));
+		now += 4;
+	}
+	assert(!InternalFS.files.count(marker));
+	radioBoot();
+	for (int i = 0; i < 2500; i++)
+		radioBeat(1, 1, 52, false);
+	bootSafetyTask(false);
+	radioBeat(2, 1, 52, true);
+	bootSafetyTask(true);
+	assert(armedForBoot);
+	online = false;
+	now += 2100;
+	bootSafetyTask(true);
 	assert(!armedForBoot);
 	for (unsigned i = 0; i < 8; i++) {
 		queueSwitchSummary(0, 52 + i);

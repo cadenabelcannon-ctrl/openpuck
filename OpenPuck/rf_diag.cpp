@@ -314,8 +314,8 @@ void rfBeaconOnce()
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk;
 	NRF_RADIO->EVENTS_END = 0;
 	NRF_RADIO->TASKS_RXEN = 1;
-	uint32_t t0 = micros();
-	while (!NRF_RADIO->EVENTS_END && (micros() - t0) < 500) {
+	uint32_t t0 = firmwareMicros();
+	while (!NRF_RADIO->EVENTS_END && (firmwareMicros() - t0) < 500) {
 	}
 	if (NRF_RADIO->EVENTS_END) {
 		NRF_RADIO->EVENTS_END = 0;

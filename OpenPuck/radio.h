@@ -11,34 +11,15 @@
 #include <stdint.h>
 #include <Arduino.h>
 
-// Bounded radio-disable wait: NEVER spin forever. A wedged RADIO would hang the main loop (USB stops being
-// serviced -> device "dies" until replug). On timeout we bail; the next rfConfig re-inits the radio.
-// Extend raw cycles before division. The Arduino DWT quotient wraps at
-// 2^26 us. Keep this accumulator on the main task only.
-inline uint32_t radioClock()
-{
-	if (!dwt_enabled())
-		dwt_enable();
-	static uint32_t prev = 0, us = 0;
-	uint32_t elapsed = (DWT->CYCCNT - prev) >> 6;
-	// A frozen cycle counter must still release the blocking recovery path.
-	static unsigned stalled = 0;
-	if (elapsed)
-		stalled = 0;
-	else if (++stalled >= 512u) {
-		us += 1000u;
-		stalled = 0;
-	}
-	prev += elapsed << 6;
-	us += elapsed;
-	return us;
-}
-#define RWAIT_DISABLED()                                       \
-	do {                                                   \
-		uint32_t _w = radioClock();                    \
-		while (!NRF_RADIO->EVENTS_DISABLED &&          \
-		       (uint32_t)(radioClock() - _w) < 3000) { \
-		}                                              \
+#include "firmware_clock.h"
+
+// Bound the wait. The next rfConfig reinitializes a wedged peripheral.
+#define RWAIT_DISABLED()                                           \
+	do {                                                       \
+		uint32_t _w = firmwareMicros();                    \
+		while (!NRF_RADIO->EVENTS_DISABLED &&              \
+		       (uint32_t)(firmwareMicros() - _w) < 3000) { \
+		}                                                  \
 	} while (0)
 
 // Discovery/reconnect address (IBEX FUN_00019000, firmware-derived, definitive):

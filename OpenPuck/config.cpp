@@ -142,7 +142,7 @@ void requestCfgSave()
 
 void cfgSaveTask()
 {
-	bootSafetyTask();
+	bootSafetyTask(sessionPending);
 	if (sessionPending)
 		saveSwitchSummary();
 	if (!s_savePending)

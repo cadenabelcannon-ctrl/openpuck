@@ -74,8 +74,8 @@ static void rfHostFrameOnce(int slot, bool discovery)
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk;
 	NRF_RADIO->EVENTS_END = 0;
 	NRF_RADIO->TASKS_RXEN = 1;
-	uint32_t t0 = radioClock();
-	while (!NRF_RADIO->EVENTS_END && (radioClock() - t0) < 800u) {
+	uint32_t t0 = firmwareMicros();
+	while (!NRF_RADIO->EVENTS_END && (firmwareMicros() - t0) < 800u) {
 	}
 	if (NRF_RADIO->EVENTS_END) {
 		// any reception = controller answered our frame

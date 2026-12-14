@@ -250,7 +250,7 @@ static void rfConnStep()
 	}
 
 	uint32_t nowUs = strict && pollSurveyClock() ? pollAsyncClock() :
-						       radioClock();
+						       firmwareMicros();
 	// Channel transitions require input on the target channel to
 	// confirm the move. D continues there after any quiet dwell.
 	const bool compatible = g_rfHost && g_pollUs == PollPlan::period &&
@@ -352,7 +352,8 @@ static void rfConnStep()
 			// absent slots and when it would overrun the poll cycle.
 			if (!rx && g_connReplyMs[k] &&
 			    millis() - g_connReplyMs[k] < 300u &&
-			    (uint32_t)(radioClock() - nowUs) + g_rxWin + 700u <
+			    (uint32_t)(firmwareMicros() - nowUs) + g_rxWin +
+					    700u <
 				    (uint32_t)g_pollUs)
 				rx = rfConnTx(ch, s1, p, 1);
 		}

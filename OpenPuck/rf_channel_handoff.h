@@ -148,21 +148,21 @@ static uint8_t rfE4FastResponseTxn(uint8_t fromCh, uint8_t toCh, uint8_t mask)
 	NRF_RADIO->EVENTS_CRCERROR = 0;
 #endif
 
-	const uint32_t txStartUs = radioClock();
+	const uint32_t txStartUs = firmwareMicros();
 	NRF_RADIO->TASKS_TXEN = 1;
 
 	// Synchronize on TX END and clear TX-owned latches before RX observation.
 	while (!NRF_RADIO->EVENTS_END &&
-	       (uint32_t)(radioClock() - txStartUs) < 2500u) {
+	       (uint32_t)(firmwareMicros() - txStartUs) < 2500u) {
 	}
 
 	if (!NRF_RADIO->EVENTS_END) {
 		NRF_RADIO->SHORTS = 0;
 		NRF_RADIO->EVENTS_DISABLED = 0;
 		NRF_RADIO->TASKS_DISABLE = 1;
-		const uint32_t stopUs = radioClock();
+		const uint32_t stopUs = firmwareMicros();
 		while (!NRF_RADIO->EVENTS_DISABLED &&
-		       (uint32_t)(radioClock() - stopUs) < 500u) {
+		       (uint32_t)(firmwareMicros() - stopUs) < 500u) {
 		}
 		NRF_RADIO->EVENTS_DISABLED = 0;
 		NRF_RADIO->PACKETPTR = (uint32_t)rfrx;
@@ -184,8 +184,8 @@ static uint8_t rfE4FastResponseTxn(uint8_t fromCh, uint8_t toCh, uint8_t mask)
 	__set_PRIMASK(e4Primask);
 
 	bool sawEnd = false;
-	const uint32_t rxWaitStartUs = radioClock();
-	while ((uint32_t)(radioClock() - rxWaitStartUs) <
+	const uint32_t rxWaitStartUs = firmwareMicros();
+	while ((uint32_t)(firmwareMicros() - rxWaitStartUs) <
 	       RF_E4_RESPONSE_WAIT_US) {
 		if (NRF_RADIO->EVENTS_END) {
 			sawEnd = true;
@@ -210,9 +210,9 @@ static uint8_t rfE4FastResponseTxn(uint8_t fromCh, uint8_t toCh, uint8_t mask)
 	NRF_RADIO->SHORTS = 0;
 	NRF_RADIO->EVENTS_DISABLED = 0;
 	NRF_RADIO->TASKS_DISABLE = 1;
-	const uint32_t stopUs = radioClock();
+	const uint32_t stopUs = firmwareMicros();
 	while (!NRF_RADIO->EVENTS_DISABLED &&
-	       (uint32_t)(radioClock() - stopUs) < 500u) {
+	       (uint32_t)(firmwareMicros() - stopUs) < 500u) {
 	}
 	NRF_RADIO->EVENTS_DISABLED = 0;
 	NRF_RADIO->PACKETPTR = (uint32_t)rfrx;

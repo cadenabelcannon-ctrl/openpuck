@@ -139,6 +139,7 @@ void setup()
 	// hardware; the board looks dead for the ~5 s the copy takes.
 	fwupApplyIfArmed();
 #endif
+	firmwareClockBegin();
 	genSerial();
 	ledInit();
 #if OPK_PWR_SWITCH
@@ -358,7 +359,7 @@ static void foreground()
 	faultDiagStackTick(); // per-task stack headroom (self-gated ~1Hz) -- usbd-overflow hypothesis check
 	faultDiagFlightTick(); // flight recorder: refresh vitals + heartbeat crumb + live CDC vitals line
 	hapticStabTask(); // stability-test keepalive buzz (no-op unless armed via WebUSB)
-	// cross-check HFCLK(micros) vs LFCLK(millis) once a second -- cheap, both builds (clone clock diagnostic)
+	// cross-check HFCLK(DWT) vs LFCLK(millis) once a second -- cheap, both builds (clone clock diagnostic)
 	clockDiagTick();
 	if (g_dirty) {
 		g_dirty = false;
@@ -370,24 +371,24 @@ static void foreground()
 #if OPK_LOG
 	// Diagnostic build: time each loop section so the panel can show the slowest one + the loop period.
 
-	t = micros();
+	t = firmwareMicros();
 	faultDiagSetStage(0);
 	webusbPoll();
-	acc[0] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[0] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(1);
 	if (g_active)
 		g_active->task();
-	acc[1] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[1] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(2);
 	serialConsolePoll();
-	acc[2] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[2] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(3);
 	rfDiagTask();
-	acc[3] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[3] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(4);
 #else
 	faultDiagSetStage(0);
@@ -407,15 +408,15 @@ static void maintenance()
 #if OPK_LOG
 	static uint32_t loops = 0;
 	static unsigned long secMs = 0;
-	acc[4] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[4] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(5);
 	hapticTask();
-	acc[5] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[5] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(6);
 	ledTask();
-	acc[6] += (uint32_t)(micros() - t);
+	acc[6] += (uint32_t)(firmwareMicros() - t);
 	paddleProfilesTask();
 	cfgSaveTask();
 #if OPK_PWR_SWITCH

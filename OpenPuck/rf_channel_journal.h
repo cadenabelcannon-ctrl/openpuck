@@ -280,7 +280,7 @@ static void rfChannelJournalStep(uint32_t now, uint8_t liveMask)
 	if (live && (g_channelJournalLiveWriteUnsafe ||
 		     g_channelJournalSoftDeviceEnabled))
 		return;
-	const uint32_t us = radioClock();
+	const uint32_t us = firmwareMicros();
 	if (g_channelJournalLastWordUs &&
 	    (uint32_t)(us - g_channelJournalLastWordUs) <
 		    RF_CHANNEL_JOURNAL_WORD_INTERVAL_US)

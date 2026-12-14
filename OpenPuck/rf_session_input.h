@@ -38,8 +38,8 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 			    RADIO_SHORTS_DISABLED_RSSISTOP_Msk;
 	NRF_RADIO->EVENTS_END = 0;
 	NRF_RADIO->TASKS_RXEN = 1;
-	uint32_t t0 = radioClock();
-	while (!NRF_RADIO->EVENTS_END && (radioClock() - t0) < win) {
+	uint32_t t0 = firmwareMicros();
+	while (!NRF_RADIO->EVENTS_END && (firmwareMicros() - t0) < win) {
 	} // RX window (tunable 'r'; or relay override)
 	const bool got = NRF_RADIO->EVENTS_END;
 	NRF_RADIO->EVENTS_END = 0;

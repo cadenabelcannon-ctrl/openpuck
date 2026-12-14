@@ -9,9 +9,9 @@ static uint8_t rfAmbientMeasureChannel(uint8_t ch, uint16_t sampleUs)
 	NRF_RADIO->EVENTS_READY = 0;
 	NRF_RADIO->EVENTS_RSSIEND = 0;
 	NRF_RADIO->TASKS_RXEN = 1;
-	const uint32_t readyUs = radioClock();
+	const uint32_t readyUs = firmwareMicros();
 	while (!NRF_RADIO->EVENTS_READY &&
-	       (uint32_t)(radioClock() - readyUs) < 1000u) {
+	       (uint32_t)(firmwareMicros() - readyUs) < 1000u) {
 	}
 	if (!NRF_RADIO->EVENTS_READY) {
 		NRF_RADIO->TASKS_DISABLE = 1;
@@ -23,13 +23,13 @@ static uint8_t rfAmbientMeasureChannel(uint8_t ch, uint16_t sampleUs)
 	}
 
 	uint8_t strongest = 0;
-	const uint32_t startUs = radioClock();
+	const uint32_t startUs = firmwareMicros();
 	do {
 		NRF_RADIO->EVENTS_RSSIEND = 0;
 		NRF_RADIO->TASKS_RSSISTART = 1;
-		const uint32_t sampleStartUs = radioClock();
+		const uint32_t sampleStartUs = firmwareMicros();
 		while (!NRF_RADIO->EVENTS_RSSIEND &&
-		       (uint32_t)(radioClock() - sampleStartUs) < 200u) {
+		       (uint32_t)(firmwareMicros() - sampleStartUs) < 200u) {
 		}
 		if (NRF_RADIO->EVENTS_RSSIEND) {
 			const uint8_t sample =
@@ -38,7 +38,7 @@ static uint8_t rfAmbientMeasureChannel(uint8_t ch, uint16_t sampleUs)
 				strongest = sample;
 		}
 		delayMicroseconds(80);
-	} while ((uint32_t)(radioClock() - startUs) < sampleUs);
+	} while ((uint32_t)(firmwareMicros() - startUs) < sampleUs);
 
 	NRF_RADIO->TASKS_DISABLE = 1;
 	RWAIT_DISABLED();

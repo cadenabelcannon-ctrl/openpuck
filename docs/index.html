@@ -528,7 +528,7 @@
         <section id="radioQuick" class="hide">
  <div class="row"><button class="primary" id="normal7">Normal</button><button id="performance7">D only</button><span class="chip" id="result7"></span></div>
  <p class="note" id="status7" role="status"></p>
- <p class="note">Normal uses measured channel changes, adaptive retries and emergency recovery. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
+ <p class="note">New Switch Pro setups default to D with emergency recovery enabled. Existing A selections stay on A. Normal uses measured channel changes and adaptive retries with recovery enabled. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
  </section>
  <details id="advanced7" open><summary>Advanced radio settings</summary>
  <div class="row setting" id="l5Legacy">
@@ -3099,7 +3099,7 @@ function applyStats(d){
  const why=["Unknown reset","Power-on or brownout","Pin reset","Watchdog","Lockup","Hard fault","Reboot","Software reset","Wake"][boot[0]]||"Unknown reset";
  const fault=boot[8]?" · Last recorded "+(["","","","watchdog","lockup","hard fault"][boot[8]]||"reset")+(boot[9]?" on Ch "+boot[12]+" · Controller "+(boot[11]+1)+" · "+(["idle","poll","reply","beacon","scan","handoff","peer or retry","rumble"][boot[10]]||"unknown stage"):""):"";
  const before=boot[1]?" · Previous D "+(["idle","poll","reply","beacon","scan","handoff","peer or retry","rumble"][boot[2]]||"active")+" on Ch "+boot[4]+" · Controller "+(boot[3]+1):"";
- $("#status7").textContent=(r.tripped?l6Fault(r.reason)+" · ":d.slots.some(x=>x.up)?"Input received · ":"Waiting for input · ")+why+before+fault+" · Startup micros() used "+(boot[6]?"DWT":"RTOS ticks");
+ $("#status7").textContent=(r.tripped?l6Fault(r.reason)+" · ":d.slots.some(x=>x.up)?"Input received · ":"Waiting for input · ")+why+before+fault+" · Arduino clock at startup · "+(boot[6]?"DWT":"RTOS ticks");
  }
 
   const k=pickLsSlot(d); 

@@ -94,9 +94,9 @@ void radioBeat(uint8_t, uint8_t, uint8_t, bool)
 static void observeRadio(uint8_t, uint8_t, bool, bool, uint32_t)
 {
 }
-#define radioClock micros
+#define firmwareMicros micros
 #include "dispatch.inc"
-#undef radioClock
+#undef firmwareMicros
 
 static void testSwitchSession()
 {

@@ -76,6 +76,7 @@ static BootRecord prior;
 static bool coreDwt, armedForBoot, freshSeen;
 static uint8_t diskReason;
 static bool panelOpen;
+static uint32_t quietStart, latestInput;
 static uint8_t faultLog[6];
 void radioPanelActive()
 {
@@ -122,7 +123,14 @@ void radioBeat(uint8_t stage, uint8_t slot, uint8_t channel, bool input)
 	current.channel = channel;
 	if (stage == 1 && current.polls < 0xffffffffu)
 		++current.polls;
-	freshSeen |= input;
+	if (input) {
+		uint32_t now = millis();
+		// A radio fade is not proof that the player let go of the controls.
+		if (!freshSeen || now - latestInput >= LS_STUTTER_MS)
+			quietStart = now;
+		latestInput = now;
+		freshSeen = true;
+	}
 	current.reason = sched.reason;
 	current.check = 0x729ea011u ^ stage ^ (slot << 8) ^ (channel << 16) ^
 			(uint32_t(current.reason) << 24) ^ current.polls;
@@ -139,7 +147,7 @@ void radioBootInfo(uint8_t *out)
 	out[7] = diskReason;
 	memcpy(out + 8, faultLog, sizeof faultLog);
 }
-static void bootSafetyTask()
+static void bootSafetyTask(bool shutdown)
 {
 	auto &sched = transport::scheduler();
 	if (!sched.rescue || g_usbMode != MODE_SW_PRO ||
@@ -150,9 +158,18 @@ static void bootSafetyTask()
 		}
 		return;
 	}
-	// Avoid a flash write on ordinary startup. An extended unanswered
-	// search arms a one-boot escape. Clear it on the first real input.
+	// Only erase a search marker after sustained idle reports or an
+	// explicit shutdown. The panel may cancel a search before first input.
 	if (armedForBoot && (freshSeen || panelOpen) && !sched.tripped) {
+		if (freshSeen) {
+			const uint32_t now = millis();
+			const bool settled = now - quietStart >=
+						     INPUT_IDLE_QUIET_MS &&
+					     now - latestInput < LS_STUTTER_MS;
+			if (!inputIdleQuiet() ||
+			    (!settled && !(shutdown && !anySlotLinkUp())))
+				return;
+		}
 		InternalFS.remove(marker);
 		armedForBoot = false;
 	} else if (!armedForBoot && !diskReason &&

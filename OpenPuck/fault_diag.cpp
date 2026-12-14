@@ -1,3 +1,4 @@
+#include "firmware_clock.h"
 #include "fault_diag.h"
 #include <Arduino.h> // readResetReason(), NRF_POWER, NVIC_SystemReset, POWER_RESETREAS_*_Msk
 #include <FreeRTOS.h>
@@ -584,10 +585,8 @@ void faultDiagFlightTick(void)
 		// itself a watchdog-hang source (same failure the WebUSB blob send hit). If there's no room this second,
 		// skip the line rather than stall; the persistent trail still captured the vitals via the beat above.
 		if (g_vitals && Serial && Serial.availableForWrite() >= 200) {
-			// Clock fingerprint on every line: the radio waits time out on micros() (HFCLK-derived). If a clone's
-			// HFCLK drops to the internal RC (or micros() freezes), usPerMs drifts off 1000 and a "bounded" RX/
-			// disable wait can spin forever -- the prime suspect for a healthy-then-sudden hard lock. lf/hf: R=RC,
-			// X=xtal, S=synth, -=stopped.
+			// Compare HFCLK to the RTC to detect drift on clone boards.
+			// R=RC, X=crystal, S=synthesized, -=stopped.
 			const char clkc[] = { '-', 'R', 'X', 'S' };
 			uint8_t lf = clockLfSrc(), hf = clockHfSrc();
 			Serial.printf(
@@ -753,24 +752,23 @@ void clockDiagBoot()
 
 void clockDiagTick()
 {
-	// Cross-check the two time bases: count micros() (HFCLK-derived) elapsed over a ~1s millis() (LFCLK/RTC)
-	// window. usPerMs = micros-delta / millis-delta; 1000 = the clocks agree. A clone whose HFCLK runs fast vs
-	// its LFCLK reads >1000 here -- the exact signature behind "poll rate too high, delivered too low".
+	// Compare the cycle counter with roughly one second of RTC time.
 	static uint32_t u0 = 0;
 	static unsigned long m0 = 0;
 	static bool init = false;
 	unsigned long m = millis();
 	if (!init) {
-		u0 = micros();
+		u0 = firmwareMicros();
 		m0 = m;
 		init = true;
 		return;
 	}
 	unsigned long dm = m - m0;
 	if (dm >= 1000) {
-		uint32_t du = (uint32_t)(micros() - u0);
+		const uint32_t now = firmwareMicros();
+		const uint32_t du = now - u0;
 		g_clkUsPerMs = (uint16_t)(du / dm);
-		u0 = micros();
+		u0 = now;
 		m0 = m;
 	}
 }

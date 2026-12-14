@@ -6,7 +6,8 @@ enum PollMode : uint8_t { POLL_CONTROL = 0, POLL_ASYNC = 3 };
 
 inline PollMode pollMode(uint8_t value)
 {
-	// Keep wire values for old recordings. Retired B/C preferences use D.
+	// Switch Pro defaults to D on erased storage (0xff). Retired B/C
+	// preferences migrate to D. Preserve explicit A and reject other values.
 	return (value == 255 || (value >= 1 && value <= POLL_ASYNC)) ?
 		       POLL_ASYNC :
 		       POLL_CONTROL;
