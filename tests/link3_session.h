@@ -4,14 +4,14 @@ static const int NSLOT = 4, MODE_SW_PRO = 4, RF_CH_IDLE = 0;
 static const int RADIO_MODE_MODE_Ble_2Mbit = 4, RELAY_FRAME_SIZE = 48;
 static int g_usbMode = MODE_SW_PRO, g_curSlot = -1;
 static bool g_slotPoweredOff[4], g_e7announce, g_pollGet, g_rfHost = true;
-static bool g_ambientSurveyRunning, g_ambientSurveyManual, g_rfChGroupActive;
+static bool g_rfChGroupActive;
 static uint8_t g_sessCh = 52, g_connSt, g_connStep, g_e7b, g_getParam,
 	       g_pollPid[4];
 static uint32_t g_stF1[4], g_stRelay[4], g_connReplyMs[4], g_stPoll[4],
 	g_connPoll;
 static uint32_t g_rfHopInputReportSeq[4], g_lastPollUs, g_lastSessBeacon;
 static uint32_t g_pollDtCnt, g_pollDtSum, g_chF1[1], g_rxWin = 1200;
-static int g_rfChHandoffState, g_e3mode = 1, g_mode = 4, g_crccnf = 2;
+static int g_e3mode = 1, g_mode = 4, g_crccnf = 2;
 static uint32_t g_pcnf0 = 0x30008, g_pcnf1 = 0x1040060;
 static struct {
 	bool used;
@@ -73,11 +73,6 @@ static uint8_t rfConnTx(int, int, uint8_t *, int, int = 0)
 	assert(selection == POLL_CONTROL);
 	return 1;
 }
-static uint8_t enginePoll(int, int, int, bool)
-{
-	assert(false);
-	return 0;
-}
 static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
 {
 	if (!got || !ok)
@@ -89,6 +84,12 @@ static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
 }
 #include "link5.h"
 static link5::Control l5;
+static Link3Cycle cycle3;
+
+static void finishJob6(const Link3Result &)
+{
+	assert(false);
+}
 #include "dispatch.inc"
 
 static void testSwitchSession()

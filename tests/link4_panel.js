@@ -6,7 +6,7 @@ new Function(source);
 const fields = {}, $ = key => fields[key] ||= {
   style: {}, classList: { toggle() {} }, setAttribute() {}
 };
-let stats = new Uint8Array(253), trace, extra;
+let stats = new Uint8Array(253), trace, extra, tl;
 stats[0]=1;
 stats[2]=96;
 stats[9]=19;
@@ -16,7 +16,7 @@ const controller = new Function('$','readFrame','send','updateSwitchImport',
   'let lastP=null;'+source.match(/const u16=.*;/)[0]+
   source.slice(source.indexOf('function parseStats('),source.indexOf('$("#lsCopySession").onclick'))+
   'return async()=>{const d=await readLinkStats();showLinkDetails(d,d.slots[0]);return d.saved;}');
-const read=controller($,async marker=>marker===0xB5?stats:marker===0xB7?extra:trace,async()=>{},()=>{});
+const read=controller($,async marker=>marker===0xB5?stats:marker===0xB7?extra:marker===0xB8?tl:trace,async()=>{},()=>{});
 (async()=>{
   for(const [v,len,id] of [[2,88,1],[3,104,2],[4,136,3],[5,136,3],[6,232,4]]){
     stats[230]=v;
@@ -50,5 +50,15 @@ const read=controller($,async marker=>marker===0xB5?stats:marker===0xB7?extra:tr
   assert.equal(current.link5.sweeps,8);
   extra=extra.slice(0,215);
   assert.match((await read()).trace,/Link5 detail unavailable/);
-  console.log('Panel session versions 2–7 and incomplete frames passed');
+  stats[230]=8;
+  extra=new Uint8Array(228);extra[216]=6;
+  extra.set([1,63,80,0,8]);extra.set(extra.slice(0,108),108);
+  tl=new Uint8Array(240);tl.set([1,1,42,3,1,1]);
+  tl.set([2,22,10,0,0,0,5,0,9,0,13,0,107,0,111,0,123,0,30,0,1,0,80,1],45);
+  const l6=await read();
+  assert.match(l6.trace,/Emergency A activated/);
+  assert.match(l6.trace,/corrupt 9 · valid 13 · fresh 107 · USB 111 · stable 123/);
+  tl[46]=250;
+  assert.match((await read()).trace,/timeline unavailable/);
+  console.log('Panel session versions 2–8 and incomplete frames passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

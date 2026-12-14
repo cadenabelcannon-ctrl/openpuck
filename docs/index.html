@@ -531,11 +531,16 @@
         </div>
         <p class="note" id="l4Policy">Connect the puck to check channel options.</p>
         <section id="l5Box" class="hide">
-          <div class="row"><h3>Link5 radio</h3><span class="chip ok" id="l5Mode"></span></div>
-          <p class="note" id="l5Hint" aria-live="polite"></p>
-          <div class="row"><button id="l5Auto" class="primary">Cabinet Auto</button><button id="l5NoHop">Retry + scan only</button><button id="l5Base">Link4 baseline</button></div>
+          <div class="row"><h3 id="l6Title">Radio controls</h3><span class="chip ok" id="l5Mode"></span></div>
+          <div id="l6Safety" class="hide">
+  <div class="row setting"><label for="l6Rescue">Emergency switch to A</label><button id="l6Rescue" type="button" role="switch" class="tog" aria-checked="false" aria-label="Emergency switch to A"></button></div>
+  <div id="l6State" role="status" class="note"></div>
+  <p class="note">Leave off for D-only testing. When enabled, three consecutive hardware faults switch to A for this boot. Missed replies and corrupt packets never trigger the switch.</p>
+</div>
+<p class="note" id="l5Hint" aria-live="polite"></p>
+          <div class="row"><button id="l5Auto" class="primary">Cabinet Auto</button><button id="l5NoHop">Retry + scan only</button><button id="l5Base">Extras off</button></div>
           <div class="l5options"><label for="l5b1"><span>Startup scan<small>Measure 14 channels at power-up.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Learn retry timing<small>Favor delays that recover fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Learn retry timing"></button></label><label for="l5b32"><span>Measured channel moves<small>Require a 6 dB advantage for new trials.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Check delivery after a trial move.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
-          <p class="note">Changes save immediately. Startup scan and channel memory apply on the next boot. Standard loss recovery stays active in all presets. Link4 baseline uses fixed retry offsets and no extra scans or hitch moves.</p>
+          <p class="note">Changes save immediately. Startup scan and channel memory apply on the next boot. Standard loss recovery stays active in all presets. Extras off uses fixed retry offsets and no extra scans or hitch moves.</p>
           <div class="colhead">Current boot · Radio conditions</div>
           <div id="l5Live" class="l5Plot"></div><div class="note" id="l5LiveInfo"></div>
         </section>
@@ -555,7 +560,7 @@
             <strong id="l4Title">D · Radio experiment</strong>
             <p class="note" style="margin:5px 0">The radio listens while the puck services USB reports. Check the recorded polls after shutdown to verify which mode ran.</p>
           </div>
-          <p class="note">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B and C require one saved pairing and a live Switch Pro link. <span id="lsRecoveryNote"></span></p>
+          <p class="note"><span id="l6Old">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B and C require one saved pairing and a live Switch Pro link. </span><span id="lsRecoveryNote"></span></p>
         </div>
         <div class="colhead" style="margin-top:18px">Last saved Switch session</div>
         <div id="lsSession">
@@ -2642,7 +2647,7 @@ function parseStats(f){
     const gaps=b=>({long:u16(f,b), late:u16(f,b+2), stale:u16(f,b+4), hop:u16(f,b+6)});
     for(let i=0;i<4;i++) d.slots[i].gaps=gaps(198+i*8);
     if(f.length>=253) d.engine=f[252];
-    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4 || f[230]===5 || f[230]===6 || f[230]===7) && d.engine!=null)) && f[231]<4)
+    if((f[230]===1 || ((f[230]===2 || f[230]===3 || f[230]===4 || f[230]===5 || f[230]===6 || f[230]===7 || f[230]===8) && d.engine!=null)) && f[231]<4)
       d.saved={record:f[230],independent:f[230]>=5,slot:f[231], ch:f[232], adaptive:!!(f[233]&1), engine:f[230]>=2?f[233]>>1:null, seconds:u32(f,234),
         st:u16(f,238), fz:u16(f,240), worst:u16(f,242), gaps:gaps(244)};
   }
@@ -2704,7 +2709,7 @@ function traceText(f,strict=false){
   return lines.join("\n");
 }
 const l5Keys=[1,2,4,32,8,16];
-function l5Name(flags){return flags===63?"Cabinet Auto":flags===7?"Retry + scan only":flags===0?"Link4 baseline":"Custom";}
+function l5Name(flags){return flags===63?"Cabinet Auto":flags===7?"Retry + scan only":flags===0?"Extras off":"Custom";}
 function readL5(f){
   if(f?.length!==108||f[0]!==1||f[1]>63)return null;
   const a={flags:f[1],start:f[2],preferred:f[3],sweeps:f[4],trials:f[5],moves:f[6],returns:f[7],failed:f[8],from:f[9],to:f[10],oldDb:f[11],newDb:f[12],state:f[13],previous:f[14],ch:f[15],samples:u32(f,16),errors:u32(f,20),channels:[],arms:[]};
@@ -2733,9 +2738,20 @@ function showL5(d){
   $("#l4Policy").classList.toggle("hide",active);
   $("#l5Result").classList.toggle("hide",!d.saved?.link5);
   if(d.saved?.link5)plotL5($("#l5Plot"),d.saved.link5);
+  $("#l6Title").textContent=d.l6?"Link6 radio":"Link5 radio";
+  $("#l6Safety").classList.toggle("hide",!d.l6);
+  $("#l6Old").classList.toggle("hide",!!d.l6);
+  if(d.l6){
+    const r=d.l6,slot=d.slots.findIndex(s=>s.up);
+    const stage=slot<0?"Waiting for input":["Searching","Healthy","Degrading","Recovering","Reacquiring","Verifying"][r.states[slot]]||"Unknown";
+    $("#l6State").textContent=r.tripped?"Emergency A active · "+l6Fault(r.reason)+" · restart to retry D":stage+" · "+r.irq+" interrupt completions this boot";
+    $("#l6State").style.color=r.tripped?"#f5b459":"";
+    $("#l6Rescue").classList.toggle("active",r.rescue);
+    $("#l6Rescue").setAttribute("aria-checked",String(r.rescue));
+  }
   if(!active)return;
   $("#l5Mode").textContent=a?l5Name(a.flags):"Waiting for radio data";
-  $("#l5Hint").textContent=!a?"Waiting for a complete status frame.":lastP?.[1]!==4?"Select Switch Pro + gyro to run Link5.":(a.flags&32)&&!(a.flags&3)?"Scans are off. New trials require recent measurements.":"Cabinet Auto enables all six options. Use one controller at a time.";
+  $("#l5Hint").textContent=!a?"Waiting for a complete status frame.":lastP?.[1]!==4?"Select Switch Pro + gyro to run D.":(a.flags&32)&&!(a.flags&3)?"Scans are off. New trials require recent measurements.":"Cabinet Auto enables all six options. Use one controller at a time.";
   for(const bit of l5Keys){
     const b=$("#l5b"+bit),on=!!(a?.flags&bit);
     b.classList.toggle("active",on); b.setAttribute("aria-checked",String(on));
@@ -2744,6 +2760,35 @@ function showL5(d){
     plotL5($("#l5Live"),a);
     $("#l5LiveInfo").textContent=a.sweeps+" startup sweeps · "+a.samples+" samples · "+a.errors+" failed samples · Taller is quieter (dBm). Outlined channel is active.";
   }else{$("#l5Live").innerHTML="";$("#l5LiveInfo").textContent="";}
+}
+function l6Fault(v){return ["none","launch failed","turnaround failed","incomplete radio transaction"][v]||"unknown";}
+function parseL6(f){
+ if(f?.length!==240||f[0]!==1)return null;
+ let p=1,header=false,lines=[],gaps=[],fault=0;
+ while(p+2<=f.length&&f[p]){
+   const tag=f[p++],len=f[p++],b=p;
+   if(!len||b+len>f.length)return null;
+   p+=len;
+   if(tag===1){
+     if(len!==42||header)return null;
+     header=true;
+     const flags=f[b];fault=f[b+1];
+     const q=i=>u16(f,b+i)===65535?"≥16":u16(f,b+i)?("≤"+(u16(f,b+i)/1000).toFixed(2)):"—";
+     lines.push("Link6 · "+(flags&2?"Emergency A activated · "+l6Fault(fault):flags&1?"Emergency A enabled, unused":"Emergency A off"),
+       "Radio completions · "+u32(f,b+10)+" IRQ · "+u32(f,b+14)+" watchdog checks · "+u32(f,b+18)+" beacons · "+u32(f,b+22)+" scans",
+       "Extended retries "+u32(f,b+26)+" · Housekeeping deferrals "+u32(f,b+30),
+       "Latest RF sample to USB queue (ms) · median "+q(34)+" · p99 "+q(36)+" · p99.9 "+q(38),
+       "D input gaps · "+u32(f,b+2)+" freezes (100–2499 ms) · "+u32(f,b+6)+" longer gaps");
+   }else if(tag===2){
+     if(len!==22||gaps.length>=8)return null;
+     const v=i=>u16(f,b+i)===65535?"—":u16(f,b+i);
+     gaps.push("At "+(u32(f,b)/1000).toFixed(2)+" s · Ch "+f[b+20]+" · "+v(10)+" ms · "+v(16)+" attempts"+(f[b+21]&1?" · retry":"")+(f[b+21]&2?" · handoff":"")+
+       "\nFirst timeout "+v(4)+" · corrupt "+v(6)+" · valid "+v(8)+" · fresh "+v(10)+" · USB "+v(12)+" · stable "+v(14)+" · max launch spacing "+(u16(f,b+18)===65535?"≥65.535":(u16(f,b+18)/1000).toFixed(3)));
+   }
+ }
+ if(!header)return null;
+ if(gaps.length)lines.push("Latest D freezes, newest first · ms since last fresh input · — means unobserved",...gaps);
+ return {summary:lines.join("\n"),fault};
 }
 async function readLinkStats(){
   await send([0x29]);
@@ -2763,10 +2808,18 @@ async function readLinkStats(){
     await send([0x2C]);
     const extra=await readFrame(0xB7,216);
     d.link5=readL5(extra?.slice(0,108));
-    if(d.saved?.record===7){
-      d.saved.link5=readL5(extra?.slice(108));
+    if(extra?.length===228&&extra[216]===6)d.l6={rescue:!!extra[217],tripped:!!extra[218],reason:extra[219],states:extra.slice(220,224),irq:u32(extra,224)};
+    if(d.saved?.record>=7){
+      d.saved.link5=readL5(extra?.slice(108,216));
       d.saved.trace=(d.saved.trace||"").replace("Link4 · ","Link5 · ")+"\n"+(d.saved.link5?l5Summary(d.saved.link5):"Link5 detail unavailable. Reconnect and copy again.");
     }
+  }
+  if(d?.saved?.record===8){
+    if(d.l6){
+      await send([0x2D]);
+      d.saved.l6=parseL6(await readFrame(0xB8,240));
+    }
+    d.saved.trace=(d.saved.l6?.summary||"Link6 timeline unavailable. Reconnect and copy again.")+"\n"+(d.saved.trace||"").replaceAll("Link5 · ","Link6 · ");
   }
   return d;
 }
@@ -2796,6 +2849,7 @@ function showLinkDetails(d,s){
       (strict?"D stays on during signal loss and reconnects automatically. All saved pairings are kept. Turn on one controller at a time. A hardware fault pauses D for a retry. Choose A manually for troubleshooting.":"This earlier build requires exactly one saved pairing for D. Multiple pairings force A. After a dropout it can switch to A."):
       mode?"After eight missed polls B and C may return to A. Check the saved session for actual usage.":"A uses software polling.";
     const sel=$("#lsEngine");
+    for(const o of Array.from(sel.options||[]))if(o.value==="1"||o.value==="2")o.disabled=o.hidden=!!d.l6;
     if(!sel.disabled) sel.value=String(d.engine&3);
     const bonds=d.slots.filter(s=>s.bonded).length;
     const checks=[
@@ -2809,6 +2863,12 @@ function showLinkDetails(d,s){
     $("#lsEngineState").textContent="Current boot · "+engineText(d.engine,r2)+
       (mode && bonds>1 && !strict?" · Multiple pairings force A.":"")+
       (r2 && recent.length?" · "+recent.join(" · "):"");
+  }
+  if(d.l6){
+    $("#lsLink3").textContent="D · Link6 scheduler";
+    $("#l4Title").textContent="Link6 · Deadline scheduling";
+    $("#lsRecoveryNote").textContent=(d.engine&3)===3?"Use one controller at a time. Signal loss keeps D active.":"A uses software polling.";
+    if(d.l6.tripped)$("#lsEngineState").textContent="Emergency A active · "+l6Fault(d.l6.reason);
   }
   showL5(d);
   const saved=d.saved;
@@ -2830,9 +2890,14 @@ function showLinkDetails(d,s){
     $("#l4Mean").textContent=radio.mean?"−"+(radio.mean/10).toFixed(1)+" dBm":"—";
     $("#l4Retry").textContent=radio.retries?(100*radio.recovered/radio.retries).toFixed(1)+"%":"—";
   }
+  if(saved?.l6?.fault){
+    actual.classList.toggle("hide",false);
+    actual.textContent="Emergency A · "+l6Fault(saved.l6.fault)+" · "+actual.textContent;
+    actual.style.color="#f5b459";
+  }
   $("#lsTrace").textContent=saved?.trace||"";
   $("#lsSavedInfo").textContent=saved?
-    [engineText(saved.engine,saved.independent), "Controller "+(saved.slot+1), Math.floor(saved.seconds/60)+" min "+saved.seconds%60+" s connected", "ended on Ch "+saved.ch,
+    [saved.l6?.fault?"D · emergency A active":engineText(saved.engine,saved.independent), "Controller "+(saved.slot+1), Math.floor(saved.seconds/60)+" min "+saved.seconds%60+" s connected", "ended on Ch "+saved.ch,
       "hitch moves "+(saved.adaptive?"on":"off"), "Stutters "+saved.st, "Freezes "+saved.fz,
       saved.worst?"Longest stutter "+saved.worst+" ms":""].filter(Boolean).join(" · "):
     "No session saved yet.";
@@ -2866,6 +2931,17 @@ $("#lsEngine").onchange=async()=>{
   finally{ sel.disabled=false; sel.value=String((lsData?.engine||0)&3); }
 };
 let l5Writing=false;
+$("#l6Rescue").onclick=async()=>{
+  if(l5Writing||!dev||!lsData?.l6||isDongle||backupBusy||rfBusy||rfBuilderActive)return toast("Radio busy. Try again.",true);
+  const wanted=!lsData.l6.rescue;
+  l5Writing=true;
+  try{
+    const d=await xchg(async()=>{await send([0x02,105,Number(wanted)]);if(!await readBlob())return null;return readLinkStats();});
+    if(d)applyStats(d);
+    if(d?.l6?.rescue===wanted)toast("Emergency setting confirmed");
+    else toast("Could not confirm emergency setting",true);
+  }finally{l5Writing=false;}
+};
 async function writeL5(flags){
   if(l5Writing||!dev||!lsData?.link5||isDongle||backupBusy||rfBusy||rfBuilderActive)return toast("Radio busy. Try again.",true);
   l5Writing=true;

@@ -230,6 +230,7 @@ extern uint16_t g_loopWorstUs;
 #define CFG_EXT_HITCH_MOVES 3u
 #define CFG_EXT_ENGINE 4u
 #define CFG_EXT_LINK5 5u
+#define CFG_EXT_RESCUE 6u
 void queueSwitchSummary(uint8_t slot, uint8_t channel);
 uint8_t cfgExtRead(uint8_t index);
 void cfgExtWrite(uint8_t index, uint8_t value);
