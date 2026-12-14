@@ -96,6 +96,18 @@ struct Link3Cycle {
 	uint8_t slot, channel, pid, opcode;
 	uint32_t seq, f1;
 	bool recovery;
+	uint16_t retryOffset;
+
+	// Spread retries across an interference burst. Reserve the complete
+	// timeout plus a service margin before the next 4 ms launch.
+	uint16_t spread() const
+	{
+		return ((pid * 3u) & 3u) * 160u;
+	}
+	static bool focus(uint32_t elapsed)
+	{
+		return elapsed < 1000u;
+	}
 
 	void begin(uint8_t k, uint8_t ch, uint8_t id, uint32_t input,
 		   uint32_t replies)
@@ -108,6 +120,7 @@ struct Link3Cycle {
 		seq = input;
 		f1 = replies;
 		recovery = false;
+		retryOffset = 0;
 	}
 
 	bool retry(bool got, bool live, bool room)

@@ -31,7 +31,11 @@ void linkStatsHandoff(uint8_t mask);
 #define LS_SNAPSHOT_LEN 22u
 #define LS_TRACE_V1_LEN (8u + 8u * 10u)
 #define LS_TRACE_V2_LEN (LS_TRACE_V1_LEN + 4u * 4u)
-#define LS_TRACE_LEN (LS_TRACE_V2_LEN + 8u * 4u)
+#define LS_TRACE_V3_LEN (LS_TRACE_V2_LEN + 8u * 4u)
+#define LS_TRACE_LEN (LS_TRACE_V3_LEN + 96u)
+static_assert(LS_TRACE_LEN + 2u <= 256u, "USB vendor FIFO");
+void link4Attempt(uint8_t slot, uint8_t ch, bool timeout, bool crc, bool retry,
+		  bool fresh, uint32_t now);
 void link3Fault(uint8_t slot);
 void link3Launch(uint8_t slot, uint32_t slip);
 void link3Queued(uint8_t slot, uint32_t age);
@@ -67,6 +71,7 @@ struct LinkStatsPolicy {
 
 #define LSP_ADAPTIVE 0x10
 #define LSP_INDEPENDENT_D 0x20
+#define LSP_LINK4 0x40
 #define LS_BASE_LEN (9u + 4u * 25u + 1u + LS_LOG_MAX * 11u)
 // Payload of the 0xB5 frame (see webusb_config.cpp for the wire layout). Returns bytes written, 0 if cap is
 // too small.

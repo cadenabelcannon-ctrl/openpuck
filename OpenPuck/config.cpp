@@ -165,7 +165,7 @@ void queueSwitchSummary(uint8_t slot, uint8_t channel)
 	linkStatsSnapshot(pendingSession, slot, channel,
 			  cfgExtRead(CFG_EXT_HITCH_MOVES) == 1);
 	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
-	pendingSession[0] = 5;
+	pendingSession[0] = 6;
 	pendingSession[3] |= pollEngineStatus() << 1;
 	shutdownMs = millis();
 	sessionPending = true;
@@ -258,7 +258,8 @@ void loadCfg()
 		       g_lastSession[0] == 2) ||
 		      (n == LS_SNAPSHOT_LEN + LS_TRACE_V2_LEN &&
 		       g_lastSession[0] == 3) ||
-		      (n == LS_RECORD_LEN &&
+		      (n == LS_RECORD_LEN && g_lastSession[0] == 6) ||
+		      (n == LS_SNAPSHOT_LEN + LS_TRACE_V3_LEN &&
 		       (g_lastSession[0] == 4 || g_lastSession[0] == 5))))
 			g_lastSession[0] = 0;
 		summary.close();

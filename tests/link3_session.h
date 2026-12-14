@@ -32,6 +32,9 @@ static bool linkStatsPoll(uint8_t, bool, bool, uint32_t, uint8_t, PollMode mode,
 static void hitchNotePoll(int, bool, bool, uint32_t)
 {
 }
+static void link4Attempt(uint8_t, uint8_t, bool, bool, bool, bool, uint32_t)
+{
+}
 static void link3Fault(int)
 {
 	++failures;
@@ -99,10 +102,10 @@ static void testSwitchSession()
 		// two-second loss. Only controller 1 answers after the loss.
 		ms = 5000 + n * 4;
 		at(n ? target - 1750 : target - 24);
-		// After 75 silent periods (300 ms) scanning resumes.
+		// After 250 silent periods (1 s) scanning resumes.
 		expectedSlot = n < 2	 ? n :
-			       n < 1074	 ? 2 :
-			       n <= 1500 ? (n - 1074 + 2) % 3 :
+			       n < 1249	 ? 2 :
+			       n <= 1502 ? (n - 1249 + 2) % 3 :
 					   0;
 		rfConnStep();
 		assert(rfAsyncBusy() && g_curSlot == expectedSlot);
@@ -113,6 +116,11 @@ static void testSwitchSession()
 		unsigned attempts = 0;
 		while (rfAsyncBusy()) {
 			assert(++attempts <= 2);
+			if (attempts == 2) {
+				assert(timer.CC[0] ==
+				       us + 24 + cycle3.spread());
+				assert(timer.CC[2] - target < 4000);
+			}
 			at(timer.CC[0]);
 			event(timer.EVENTS_COMPARE[0]);
 			at(us + 92);

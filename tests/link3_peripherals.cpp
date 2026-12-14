@@ -282,12 +282,18 @@ static void synchronous()
 	// Mode B also needs exclusive access to TIMER1 before use.
 	clockStarted = false;
 	timer = {};
+	timer.PRESCALER = 4;
 	timer.INTENSET = 1;
 	selection = POLL_TURN;
 	pollEngineReset();
 	assert(pollEngineSelect(true, true) == POLL_CONTROL);
 	assert(!timer.TASKS_START && timer.INTENSET == 1);
 	timer.INTENSET = 0;
+	timer.PRESCALER = 3;
+	pollEngineReset();
+	assert(pollEngineSelect(true, true) == POLL_CONTROL);
+	assert(!timer.TASKS_START && timer.PRESCALER == 3);
+	timer.PRESCALER = 4;
 	pollEngineReset();
 	assert(pollEngineSelect(true, true) == POLL_TURN && timer.TASKS_START);
 	selection = POLL_ASYNC;
@@ -301,7 +307,12 @@ static void synchronous()
 int main()
 {
 	setbuf(stdout, nullptr);
+	timer.PRESCALER = 4;
 	synchronous();
+	// D must acquire TIMER1 from cold boot without B or C priming it.
+	clockStarted = false;
+	timer = {};
+	timer.PRESCALER = 4;
 	Link3Result r;
 	Link3Cycle c;
 	const uint8_t e3 = 0xe3;

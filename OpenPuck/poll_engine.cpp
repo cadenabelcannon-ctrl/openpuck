@@ -63,8 +63,9 @@ bool startClock()
 {
 	if (clockStarted)
 		return true;
+	// nRF52840 resets PRESCALER to 4 even on an unused TIMER.
 	if (NRF_TIMER1->INTENSET || NRF_TIMER1->SHORTS || NRF_TIMER1->MODE ||
-	    NRF_TIMER1->PRESCALER || NRF_TIMER1->BITMODE)
+	    NRF_TIMER1->PRESCALER != 4 || NRF_TIMER1->BITMODE)
 		return false;
 	NRF_TIMER1->BITMODE = TIMER_BITMODE_BITMODE_32Bit;
 	NRF_TIMER1->PRESCALER = 4;
@@ -323,7 +324,10 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	const uint32_t target = plan.next;
 	const bool tracked = plan.valid;
 	window3.launch = main ? plan.schedule(now, PollPlan::asyncLead) :
-				now + PollPlan::guard;
+				now + PollPlan::guard +
+					 (c.stage == Link3Stage::Retry ?
+						  c.retryOffset :
+						  0);
 	window3.deadline = window3.launch + span;
 	NRF_TIMER1->CC[0] = window3.launch;
 	NRF_TIMER1->CC[2] = window3.deadline;

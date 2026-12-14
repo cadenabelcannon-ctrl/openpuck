@@ -4077,6 +4077,7 @@ static void hitchNotePoll(int slot, bool replied, bool lossGap,
 	g_hitch.notePoll(replied, rssi, lossGap);
 }
 
+static bool link4ProbeUsed;
 static uint64_t hitchTargets(unsigned long now)
 {
 	if (cfgExtRead(CFG_EXT_HITCH_MOVES) != 1 ||
@@ -4090,17 +4091,18 @@ static uint64_t hitchTargets(unsigned long now)
 	    now - g_rfHopInputLastReportMs[s] >
 		    RF_CHANNEL_HANDOFF_INPUT_REPORT_FRESH_MS)
 		return 0;
-	uint64_t candidates = 0;
-	static_assert(HP_CH_MIN == RF_RECOVERY_CHANNEL_MIN &&
-			      HP_CH_MAX == RF_RECOVERY_CHANNEL_MAX,
-		      "channel mask mismatch");
+	Link4Targets targets;
 	for (uint8_t i = 0; i < RF_CHANNEL_HISTORY_POOL_COUNT; ++i) {
 		const uint8_t ch = g_recoveryChannelPool[i];
-		if (rfChannelHistoryDesignation(i) == RF_CHANNEL_GOOD &&
-		    !rfRecoveryTargetFailed(ch))
-			candidates |= rfRecoveryTargetBit(ch);
+		const auto grade = rfChannelHistoryDesignation(i);
+		targets.add(g_sessCh, ch, grade == RF_CHANNEL_GOOD,
+			    grade == RF_CHANNEL_UNEXPLORED,
+			    rfRecoveryTargetFailed(ch),
+			    g_ambientStableValid ? g_ambientStableRssi[i] : 0);
 	}
-	return candidates;
+	const bool explore = !link4ProbeUsed && g_usbMode == MODE_SW_PRO &&
+			     pollMode(cfgExtRead(CFG_EXT_ENGINE)) == POLL_ASYNC;
+	return targets.shortlist(explore, g_hitch.recentHitches());
 }
 
 static void hitchTask()
@@ -4146,6 +4148,10 @@ static void hitchTask()
 		const uint8_t from = g_sessCh;
 		rfHopTo(t);
 		if (g_rfChGroupActive) {
+			const int idx = rfChannelHistoryPoolIndex(t);
+			if (idx >= 0 && rfChannelHistoryDesignation(idx) ==
+						RF_CHANNEL_UNEXPLORED)
+				link4ProbeUsed = true;
 			g_hitchPending = t;
 			g_hitchFrom = from;
 		} else if (g_sessCh != from) {
@@ -4161,7 +4167,7 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 {
 	out->channel = g_sessCh;
 	out->flags =
-		(uint8_t)(LSP_INDEPENDENT_D |
+		(uint8_t)(LSP_INDEPENDENT_D | LSP_LINK4 |
 			  (g_hitchFeeding ? LSP_JUDGING : 0) |
 			  (g_hitch.weakSignal() ? LSP_WEAK : 0) |
 			  (g_hitchPending ? LSP_PENDING : 0) |
@@ -4277,7 +4283,13 @@ void rfAsyncService()
 	}
 	const bool live = !g_slotPoweredOff[k] && g_connReplyMs[k] &&
 			  millis() - g_connReplyMs[k] < 300u;
-	if (c.retry(got, live, pollEngineRoom(1650u))) {
+	link4Attempt(k, c.channel, r.reply == POLL_MISS,
+		     r.reply == POLL_BAD_CRC, c.stage == Link3Stage::Retry,
+		     g_rfHopInputReportSeq[k] != seq, millis());
+	if (!got && live && c.stage == Link3Stage::Poll &&
+	    pollEngineRoom(1650u + c.spread()))
+		c.retryOffset = c.spread();
+	if (c.retry(got, live, pollEngineRoom(1650u + c.retryOffset))) {
 		startAsyncPoll();
 		return;
 	}
@@ -4392,7 +4404,7 @@ static void rfConnStep()
 		uint8_t live = 0;
 		for (int k = 0; k < NSLOT; ++k)
 			if (!g_slotPoweredOff[k] && g_connReplyMs[k] &&
-			    nowMs - g_connReplyMs[k] < 300u)
+			    Link3Cycle::focus(nowMs - g_connReplyMs[k]))
 				live |= 1u << k;
 		const int k = slots3.pick(saved, live);
 		if (k < 0)
@@ -4546,6 +4558,12 @@ void rfLinkTask()
 		// One discovery RX window per pass while D searches.
 		// Advertising every stored address can occupy a full period.
 		const bool single = strictSwitchPolling() && g_curSlot >= 0;
+		// Do not flood the air with beacons between the 300 ms input
+		// release and the one-second return to round-robin discovery.
+		const bool reacquire =
+			single && !connNow && !g_slotPoweredOff[g_curSlot] &&
+			g_connReplyMs[g_curSlot] &&
+			Link3Cycle::focus(millis() - g_connReplyMs[g_curSlot]);
 		auto advertise = [&](bool discovery) {
 			if (single) {
 				rfHostFrameOnce(g_curSlot, discovery);
@@ -4559,7 +4577,9 @@ void rfLinkTask()
 		// sends NO E1 on its session channel; gated by g_e1keepalive ('m') so this can be A/B'd on hardware --
 		// but it stays ON by default because OpenPuck's shared-address model relies on E1 to advertise the session.
 		if (g_e1keepalive &&
-		    millis() - g_lastSessBeacon >= (connNow ? 25u : 0u)) {
+		    millis() - g_lastSessBeacon >= (connNow   ? 25u :
+						    reacquire ? 12u :
+								0u)) {
 			g_lastSessBeacon = millis();
 			g_rfCh = g_sessCh;
 			advertise(false);
@@ -4570,7 +4590,9 @@ void rfLinkTask()
 		// faster than 200ms (the old allUp-gated 40ms path) just steals reply windows from the connected
 		// controller -> reply-rate sag -> >1500ms gaps -> spurious hapticOnReconnect re-init. A late joiner
 		// still enumerates within ~1s at 200ms.
-		if (millis() - g_lastDisc >= (connNow ? 200u : 0u)) {
+		if (millis() - g_lastDisc >= (connNow	? 200u :
+					      reacquire ? 40u :
+							  0u)) {
 			g_lastDisc = millis();
 			g_rfCh = 2;
 			advertise(true);

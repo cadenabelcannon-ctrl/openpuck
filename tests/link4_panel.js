@@ -1,0 +1,45 @@
+// Run from the repository root with node tests/link4_panel.js.
+const assert = require('node:assert/strict');
+const html = require('node:fs').readFileSync('docs/index.html','utf8');
+const source = html.split('<script>')[1].split('</script>')[0];
+new Function(source);
+const fields = {}, $ = key => fields[key] ||= {
+  style: {}, classList: { toggle() {} }, setAttribute() {}
+};
+let stats = new Uint8Array(253), trace;
+stats[0]=1;
+stats[2]=96;
+stats[9]=19;
+stats[233]=78;
+stats[252]=231;
+const controller = new Function('$','readFrame','send','updateSwitchImport',
+  'let lastP=null;'+source.match(/const u16=.*;/)[0]+
+  source.slice(source.indexOf('function parseStats('),source.indexOf('$("#lsCopySession").onclick'))+
+  'return async()=>{const d=await readLinkStats();showLinkDetails(d,d.slots[0]);return d.saved;}');
+const read=controller($,async marker=>marker===0xB5?stats:trace,async()=>{},()=>{});
+(async()=>{
+  for(const [v,len,id] of [[2,88,1],[3,104,2],[4,136,3],[5,136,3],[6,232,4]]){
+    stats[230]=v;
+    trace=new Uint8Array(len);
+    trace[0]=id;
+    if(id>=3) trace[104]=200;
+    if(id===4){
+      trace[136]=201;trace[140]=1;trace[148]=3;trace[152]=2;trace[156]=4;
+      trace[160]=200;trace[164]=250;trace[165]=2;
+      trace[174]=80;trace[175]=200;trace[179]=199;
+    }
+    const saved=await read();
+    assert(!saved.trace.includes('unavailable'));
+    if(id>=3) assert.equal(saved.cycles[3],200);
+    if(id===4){
+      assert.match(saved.trace,/Ch 80 · 199 fresh \/ 200 active D polls \(99.50%\)/);
+      assert.equal($('#l4Episodes').textContent,4);
+      assert.equal($('#l4Mean').textContent,'−76.2 dBm');
+      assert.equal($('#l4Retry').textContent,'66.7%');
+      assert.match($('#lsActual').textContent,/D 100%/);
+    }
+  }
+  trace=trace.slice(0,231);
+  assert.match((await read()).trace,/unavailable/);
+  console.log('Panel session versions 2–6 and incomplete trace passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
