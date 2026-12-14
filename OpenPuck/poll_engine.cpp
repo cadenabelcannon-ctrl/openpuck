@@ -63,8 +63,9 @@ bool startClock()
 {
 	if (clockStarted)
 		return true;
+	// nRF52840 resets PRESCALER to 4 even on an unused TIMER.
 	if (NRF_TIMER1->INTENSET || NRF_TIMER1->SHORTS || NRF_TIMER1->MODE ||
-	    NRF_TIMER1->PRESCALER || NRF_TIMER1->BITMODE)
+	    NRF_TIMER1->PRESCALER != 4 || NRF_TIMER1->BITMODE)
 		return false;
 	NRF_TIMER1->BITMODE = TIMER_BITMODE_BITMODE_32Bit;
 	NRF_TIMER1->PRESCALER = 4;
