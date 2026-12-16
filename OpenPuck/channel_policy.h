@@ -70,47 +70,70 @@ struct Band {
 };
 
 struct Retry {
-	uint16_t tries[4] = {}, hits[4] = {};
 	uint32_t total[4] = {}, wins[4] = {};
-	uint8_t cursor = 0, step = 0;
-	void forget()
+	uint32_t gated = 0, early = 0, seed = 0;
+	uint16_t large = 0;
+	void resetCounts()
 	{
-		for (int i = 0; i < 4; i++)
-			tries[i] = hits[i] = 0;
-		step = cursor = 0;
-	}
-	uint8_t best() const
-	{
-		uint8_t pick = 0;
-		for (unsigned i = 1; i < 4; i++)
-			if ((hits[i] + 2u) * (tries[pick] + 4u) >
-			    (hits[pick] + 2u) * (tries[i] + 4u))
-				pick = i;
-		return pick;
-	}
-	// Explore independently of the two-bit packet ID. A burst of missing
-	// replies should not lock the next burst to one delay forever.
-	uint8_t next()
-	{
+		gated = early = maximum = large = 0;
 		for (unsigned i = 0; i < 4; i++)
-			if (tries[i] < 8)
-				return (cursor++) & 3;
-		if ((++step & 3) == 0)
-			return (cursor++) & 3;
-		return best();
+			total[i] = wins[i] = 0;
+	}
+	uint8_t lateMask = 0, maximum = 0;
+	uint8_t ready[4] = {}, check[4] = {};
+
+	// Require eight timed ACKs per slot. Retain a wide primary
+	// periodically, and always retain the wide retry.
+	bool narrow(uint8_t slot)
+	{
+		if (ready[slot] < 8 || (lateMask & (1u << slot)))
+			return false;
+		if (++check[slot] < 17)
+			return true;
+		check[slot] = 0;
+		return false;
+	}
+	void sample(uint8_t slot, bool narrowRx, bool silent, bool good,
+		    uint32_t address, uint8_t len)
+	{
+		if (narrowRx) {
+			if (gated < 0xffffffu)
+				++gated;
+			if (silent && early < 0xffffffu)
+				++early;
+		}
+		if (!good)
+			return;
+
+		const uint32_t extra = 4u * (len - 1u);
+		const uint32_t normalized = address > extra ? address - extra :
+							      0u;
+		const uint32_t units = (normalized + 3u) / 4u;
+		if (units > maximum)
+			maximum = units > 255 ? 255 : units;
+		// A missing capture, or an address within 16 us of the
+		// 316 us bare-poll edge, vetoes the cutoff for this slot.
+		if (!normalized || normalized >= 300u)
+			lateMask |= 1u << slot;
+		else if (ready[slot] < 8)
+			++ready[slot];
+	}
+	// Match the three post-failure delay bins without tying the
+	// choice to either the poll cadence or the two-bit packet ID.
+	uint16_t next(uint32_t now)
+	{
+		if (!seed)
+			seed = now | 1u;
+		seed ^= seed << 13;
+		seed ^= seed >> 17;
+		seed ^= seed << 5;
+		const uint16_t delay[] = { 1500, 500, 1000, 1000 };
+		return delay[seed & 3];
 	}
 	void observe(uint8_t arm, bool fresh)
 	{
 		if (arm > 3)
 			return;
-		if (tries[arm] >= 128) {
-			for (int i = 0; i < 4; i++) {
-				tries[i] /= 2;
-				hits[i] /= 2;
-			}
-		}
-		tries[arm]++;
-		hits[arm] += fresh;
 		total[arm]++;
 		wins[arm] += fresh;
 	}
@@ -184,7 +207,6 @@ struct Control {
 		recent = Window();
 		recent.start = now;
 		residence = Score();
-		retry.forget();
 	}
 	void observe(uint8_t slot, uint8_t ch, uint32_t now, bool fresh,
 		     bool lossGap)

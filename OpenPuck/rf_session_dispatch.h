@@ -156,6 +156,10 @@ static void startAsyncPoll()
 			frame[0] = 0xe3;
 		}
 	}
+	tx.measureAddress = !retry && (policy.flags & spectrum::Timing) &&
+			    !c.firstBackup && !c.reconciling;
+	tx.gateAddress = tx.measureAddress && policy.retry.narrow(c.slot);
+	c.pollLength = length;
 	if (!pollAsyncArm(tx, frame, length)) {
 		link3Fault(exchange.slot);
 		closeAsync(true);
@@ -181,11 +185,15 @@ void rfAsyncService()
 		return;
 	}
 	auto &timeline = transport::stats().slot[k];
+	if (!r.fault && r.reply == POLL_RECEIVED && rfrx[0] > 96 &&
+	    rfrx[0] <= replyFrame::maximum && rfrx[2] == 0xf1 &&
+	    policy.retry.large < 65535)
+		++policy.retry.large;
 	if (c.stage == ExchangeStage::Map) {
 		const bool match =
 			!r.fault && r.reply == POLL_RECEIVED &&
 			(rfrx[1] & 7) == (c.tag() & 7) &&
-			(!rfrx[0] || (rfrx[0] <= 96 &&
+			(!rfrx[0] || (rfrx[0] <= replyFrame::maximum &&
 				      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
 		if (c.opcode == 0xe4)
 			timeline.response(match);
@@ -217,6 +225,10 @@ void rfAsyncService()
 		link3Launch(k, r.slipUs);
 	}
 
+	if (r.measured)
+		policy.retry.sample(k, r.gated, r.early,
+				    r.reply == POLL_RECEIVED, r.addressUs,
+				    c.pollLength);
 	const uint32_t previousReply = g_connReplyMs[k];
 	const uint32_t seq = g_rfHopInputReportSeq[k];
 	const uint32_t before = g_stF1[k];
@@ -241,7 +253,7 @@ void rfAsyncService()
 		timeline.pollContact(r.launchUs, empty,
 				     c.physical != c.channel);
 	const bool accepted = empty || (r.reply == POLL_RECEIVED && rfrx[0] &&
-					rfrx[0] <= 96 &&
+					rfrx[0] <= replyFrame::maximum &&
 					(rfrx[2] == 0xf1 || rfrx[2] == 0xf3));
 	const bool alternate = !relay && c.physical != c.channel;
 	auto &engine = adaptive::engine();
@@ -298,25 +310,27 @@ void rfAsyncService()
 		     g_rfHopInputReportSeq[k] != seq, millis());
 	if (!empty && c.stage == ExchangeStage::Retry && !alternate &&
 	    !c.firstBackup && !c.reconciling)
-		policy.retry.observe(c.retryOffset / 160u,
+		policy.retry.observe(c.retryOffset / 500u,
 				     g_rfHopInputReportSeq[k] != seq);
 	const bool extra = !g_slotPoweredOff[k] && path.extraRetry(millis());
 	const bool retryable = live || extra ||
 			       (c.reconciling && !g_slotPoweredOff[k]);
+	const uint32_t retryBudget = 1650u + 4u * (c.pollLength - 1u);
 	if (!empty && !got && retryable && !peers &&
 	    (c.stage == ExchangeStage::Poll ||
 	     c.stage == ExchangeStage::Peer) &&
-	    pollEngineRoom(1650u)) {
-		const uint16_t offset = (policy.flags & spectrum::Timing) ?
-						160u * policy.retry.next() :
-						0;
-		if (pollEngineRoom(1650u + offset))
-			c.retryOffset = offset;
+	    pollEngineRoom(retryBudget)) {
+		uint16_t offset = (policy.flags & spectrum::Timing) ?
+					  policy.retry.next(r.launchUs) :
+					  0;
+		while (offset && !pollEngineRoom(retryBudget + offset))
+			offset -= 500;
+		c.retryOffset = offset;
 	}
 	const bool solo = c.stage == ExchangeStage::Poll && !probe;
 	if (!adaptive::engine().move.sending() && !peers &&
 	    c.retry(got || empty, retryable,
-		    pollEngineRoom(1650u + c.retryOffset))) {
+		    pollEngineRoom(retryBudget + c.retryOffset))) {
 		if (!live)
 			++transport::stats().urgent;
 		startAsyncPoll();
@@ -336,7 +350,7 @@ void rfAsyncService()
 		g_lastSessBeacon = millis() - 25u;
 	if (!c.combined && !c.reconciling && live &&
 	    (updated || !path.priority()) &&
-	    pollEngineRoom(peers ? 2750u : 1050u)) {
+	    pollEngineRoom(peers ? 2950u : 1300u)) {
 		rfConnQueueHapticRelay();
 		uint8_t payload[RELAY_FRAME_SIZE];
 		const uint8_t len = rfTakeRelay(payload, true);

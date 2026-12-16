@@ -46,8 +46,9 @@ extern uint8_t g_sessBase[NSLOT][4];
 extern uint8_t g_sessPrefix[NSLOT];
 void rfGenSessionAddr(int slot);
 
-// RADIO DMA buffers (>= MAXLEN+2; the controller's 0x43-augmented F1 is ~66B)
-extern uint8_t rfrx[100], rftx[100];
+// D turns rfrx around in place for replies up to 128 bytes.
+// Legacy paths using rftx retain their 96-byte radio configuration.
+extern uint8_t rfrx[132], rftx[100];
 extern uint32_t g_rfRxCount;
 
 // ---- tunable radio parameters (CDC console M/0/2/i/w/I/P/N/T/A) ----
@@ -56,7 +57,7 @@ extern uint8_t g_whiteiv;
 extern uint8_t g_mode; // RADIO_MODE_MODE_* (real puck = Ble_2Mbit)
 extern uint32_t g_pcnf0; // S0LEN0, LFLEN8, S1LEN3 (ESB DPL) -- CRC-VALIDATED
 extern uint8_t g_statlen; // static-mode payload length
-extern uint32_t g_pcnf1; // ENDIAN=Big, BALEN4, MAXLEN64 -- CRC-VALIDATED
+extern uint32_t g_pcnf1; // ENDIAN=Big, BALEN4, MAXLEN96 outside D
 extern uint32_t g_crcpoly;
 extern uint16_t g_crccnf; // CRC16, address included
 extern uint8_t g_pid;

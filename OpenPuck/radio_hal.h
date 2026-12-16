@@ -3,21 +3,31 @@
 #pragma once
 namespace transport
 {
+constexpr uint32_t gateBit = 1u << 13;
 struct Mailbox {
 	volatile bool complete = false;
 	volatile uint32_t end = 0;
 	volatile uint8_t crc = 0;
 	volatile bool txOnly = false, survey = false;
+	volatile bool gated = false;
+	bool earlyTimeout() const
+	{
+		// An addressed packet can finish after CC3. Its ADDRESS has
+		// already removed the early cutoff from the enabled mask.
+		return gated && NRF_TIMER1->EVENTS_COMPARE[3] &&
+		       (NRF_PPI->CHEN & gateBit);
+	}
 	bool available() const
 	{
 		return !NRF_RADIO->INTENSET && !NVIC_GetEnableIRQ(RADIO_IRQn);
 	}
-	void open(bool tx, bool scan)
+	void open(bool tx, bool scan, bool gate = false)
 	{
 		complete = false;
 		crc = 0;
 		txOnly = tx;
 		survey = scan;
+		gated = gate;
 		NVIC_ClearPendingIRQ(RADIO_IRQn);
 		NVIC_SetPriority(RADIO_IRQn, 5);
 		NRF_RADIO->INTENSET = RADIO_INTENSET_DISABLED_Msk;
@@ -43,7 +53,7 @@ struct Mailbox {
 		const bool good = NRF_RADIO->EVENTS_CRCOK,
 			   bad = NRF_RADIO->EVENTS_CRCERROR;
 		if (!txOnly && !survey && !good && !bad &&
-		    !NRF_TIMER1->EVENTS_COMPARE[2])
+		    !NRF_TIMER1->EVENTS_COMPARE[2] && !earlyTimeout())
 			return;
 		end = NRF_TIMER1->CC[3];
 		crc = good ? 2 : bad ? 1 : 0;

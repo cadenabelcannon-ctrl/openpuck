@@ -26,6 +26,15 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.equal(d.saved.cycles[3],215);
  assert.equal(d.saved.ch,52);
  assert.equal(d.saved.link5.flags,63);
+ assert.match(d.saved.trace,/480 µs/);
+ assert.doesNotMatch(d.saved.trace,/Link12 timing/);
+ saved.set([1,2,3,9,0,0,20,1,0xc5,75],254+98);
+ const timed=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(timed,/1500 µs/);
+ assert.match(timed,/9 early closes \/ 197121 gated polls/);
+ assert.match(timed,/276 valid F1 replies over 96 bytes/);
+ assert.match(timed,/≤300 µs/);
+ assert.match(timed,/controller 1, 3/);
  assert.match(d.saved.trace,/Emergency A activated/);
  assert.doesNotMatch(d.saved.trace,/Channel lock/);
  saved[365]=4;

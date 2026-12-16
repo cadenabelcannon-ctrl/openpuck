@@ -34,7 +34,7 @@ static const unsigned RADIO_SHORTS_READY_START_Msk = 1,
 		      RADIO_SHORTS_END_DISABLE_Msk = 2,
 		      RADIO_SHORTS_ADDRESS_RSSISTART_Msk = 4,
 		      RADIO_SHORTS_DISABLED_RSSISTOP_Msk = 8;
-static uint8_t rfrx[100], g_sessBase[4][4], g_sessPrefix[4];
+static uint8_t rfrx[132], g_sessBase[4][4], g_sessPrefix[4];
 static int primask;
 static uint32_t __get_PRIMASK()
 {
@@ -60,7 +60,7 @@ struct PpiModel {
 		uintptr_t EEP, TEP;
 	} CH[20], FORK[20];
 	struct Group {
-		uint32_t DIS;
+		uint32_t DIS, EN;
 	} TASKS_CHG[6];
 	uint32_t CHG[6];
 	struct Read {
@@ -131,10 +131,11 @@ struct RadioModel {
 	struct Clear {
 		void operator=(uint32_t);
 	} INTENCLR;
-	uint32_t STATE, EVENTS_DISABLED, EVENTS_END, EVENTS_CRCOK,
-		EVENTS_CRCERROR;
+	uint32_t STATE, EVENTS_ADDRESS, EVENTS_DISABLED, EVENTS_END,
+		EVENTS_CRCOK, EVENTS_CRCERROR;
 	uint32_t TASKS_TXEN, TASKS_RXEN, TASKS_DISABLE, SHORTS;
-	uint32_t PCNF0; uintptr_t PACKETPTR;
+	uint32_t PCNF0, PCNF1;
+	uintptr_t PACKETPTR;
 };
 static RadioModel radio;
 static auto NRF_RADIO = &radio;
@@ -147,7 +148,9 @@ static void rfConfigIdle(uint8_t ch)
 {
 	tuned = ch;
 	assert(ch == 52 || ch == 2 || ch == 80 || ch == 8);
-	radio.PCNF0=0x30008;radio.PACKETPTR = (uintptr_t)rfrx;
+	radio.PCNF1 = 0x1040060;
+	radio.PCNF0 = 0x30008;
+	radio.PACKETPTR = (uintptr_t)rfrx;
 }
 static int modelPeer = -1;
 static int expectedSlot = 2;
@@ -181,10 +184,16 @@ static void event(uint32_t &e)
 			radio.STATE = 0;
 		else if (task == (uintptr_t)&radio.TASKS_RSSISTART)
 			radio.EVENTS_RSSIEND = 1;
+		else if (task == (uintptr_t)&ppi.TASKS_CHG[4].EN)
+			channels |= ppi.CHG[4];
+		else if (task == (uintptr_t)&ppi.TASKS_CHG[3].DIS)
+			channels &= ~ppi.CHG[3];
 		else if (task == (uintptr_t)&timer.TASKS_CAPTURE[3])
 			timer.CC[3] = us;
 		else
 			assert(false);
+		if (ppi.FORK[i].TEP == (uintptr_t)&timer.TASKS_CAPTURE[0])
+			timer.CC[0] = us;
 		if (ppi.FORK[i].TEP == (uintptr_t)&ppi.TASKS_CHG[5].DIS)
 			channels &= ~ppi.CHG[5];
 	}
@@ -202,8 +211,10 @@ static void end()
 
 static void clean()
 {
-	assert(!primask && !radio.SHORTS && !ppi.CHG[5] && !channels);
-	for (int i = 8; i < 12; i++)
+	assert(radio.PCNF1 == 0x1040060);
+	assert(!primask && !radio.SHORTS && !ppi.CHG[5] && !ppi.CHG[4] &&
+	       !ppi.CHG[3] && !channels);
+	for (int i = 8; i < 15; i++)
 		assert(!ppi.CH[i].EEP && !ppi.CH[i].TEP && !ppi.FORK[i].TEP);
 }
 
@@ -225,7 +236,110 @@ static void advance()
 #include "link3_session.h"
 #include "link6_replay.h"
 
-int main()
+static void addressTests()
+{
+	PollCycle c;
+	ExchangeResult r;
+	uint8_t data[13] = { 0xe3 };
+	for (unsigned i = 0; i < 10; ++i) {
+		pollEngineReset();
+		pollEngineSelect(true, true);
+		c.begin(2, 52, i, 0, 0);
+		c.measureAddress = true;
+		c.gateAddress = i != 5;
+		const uint8_t len = i == 6 ? 13 : 1;
+		if (i == 7)
+			ppi.CH[12].EEP = 42;
+		if (i == 8)
+			ppi.CHG[3] = 1u << 18;
+		if (i == 9)
+			channels = 1u << 14;
+		at(0xffffff60u);
+		assert(pollAsyncArm(c, data, len));
+		const uint32_t t = timer.CC[0], edge = t + 312 + 4 * len;
+		at(t);
+		event(timer.EVENTS_COMPARE[0]);
+		at(t + 64);
+		event(radio.EVENTS_ADDRESS);
+		at(t + 92 + 4 * (len - 1));
+		end();
+		assert(radio.STATE == 2 && timer.CC[0] == t &&
+		       !pollAsyncRead(r));
+		if (i < 7)
+			assert(timer.CC[3] == edge && !(channels & launchBit));
+		if (i == 0 || i == 1) {
+			assert(channels & transport::gateBit);
+			at(edge);
+			event(timer.EVENTS_COMPARE[3]);
+			assert(!radio.STATE);
+			delayIrq = i == 1;
+			event(radio.EVENTS_DISABLED);
+			if (delayIrq) {
+				at(edge + 1000);
+				event(timer.EVENTS_COMPARE[2]);
+				delayIrq = false;
+				RADIO_IRQHandler();
+			}
+			assert(pollAsyncRead(r) && r.early && r.gated &&
+			       r.receivedUs == edge && r.reply == POLL_MISS &&
+			       !r.fault);
+		} else {
+			const uint32_t address = i == 5 ? 420 : 220;
+			if (i != 5) {
+				at(t + address);
+				event(radio.EVENTS_ADDRESS);
+			}
+			if (i < 7) {
+				at(edge);
+				event(timer.EVENTS_COMPARE[3]);
+			}
+			assert(radio.STATE == 2 && !pollAsyncRead(r));
+			if (i == 5) {
+				at(t + address);
+				event(radio.EVENTS_ADDRESS);
+			}
+			if (i == 4) {
+				at(timer.CC[2]);
+				event(timer.EVENTS_COMPARE[2]);
+				event(radio.EVENTS_DISABLED);
+				assert(pollAsyncRead(r) && !r.early &&
+				       r.reply == POLL_MISS && !r.fault);
+			} else {
+				at(t + 650);
+				if (i == 3)
+					radio.EVENTS_CRCERROR = 1;
+				else
+					radio.EVENTS_CRCOK = 1;
+				end();
+				assert(pollAsyncRead(r) && !r.early &&
+				       !r.fault && r.receivedUs == t + 650);
+				assert(r.measured == (i < 7) &&
+				       r.gated == (i < 7 && i != 5));
+				assert(r.addressUs == (i < 7 ? address : 0));
+				assert(r.reply ==
+				       (i == 3 ? POLL_BAD_CRC : POLL_RECEIVED));
+			}
+		}
+		if (i == 7) {
+			assert(ppi.CH[12].EEP == 42);
+			ppi.CH[12].EEP = 0;
+		}
+		if (i == 8) {
+			assert(ppi.CHG[3] == (1u << 18));
+			ppi.CHG[3] = 0;
+		}
+		if (i == 9) {
+			assert(channels == (1u << 14));
+			channels = 0;
+		}
+		clean();
+	}
+	pollEngineReset();
+	at(50000);
+	puts("RX address, wide controls, truncated reply, rollover and PPI conflicts passed");
+}
+
+int main(int argc, char **)
 {
 	setbuf(stdout, nullptr);
 	timer.PRESCALER = 4;
@@ -253,7 +367,9 @@ int main()
 		assert(pollAsyncArm(c, &e3, 1));
 		assert(!primask && timer.CC[0] == expected &&
 		       timer.CC[2] == expected + 1316);
-		assert(radio.PCNF0==0x01030008);assert(radio.PACKETPTR == (uintptr_t)rfrx);
+		assert(radio.PCNF1 == 0x1040080);
+		assert(radio.PCNF0 == 0x01030008);
+		assert(radio.PACKETPTR == (uintptr_t)rfrx);
 		assert(rfrx[0] == 1 && rfrx[1] == pollS1(i) && rfrx[2] == e3);
 		assert(!pollAsyncRead(r));
 		at(expected);
@@ -298,7 +414,7 @@ int main()
 		assert(pollAsyncArm(c, relay ? payload : &e3,
 				    relay ? sizeof(payload) : 1));
 		assert(timer.CC[0] == launchAt);
-		assert(timer.CC[2] == launchAt + (relay ? 532 : 1316));
+		assert(timer.CC[2] == launchAt + (relay ? 882 : 1316));
 		assert(rfrx[1] == (relay ? relayS1(c.pid) : pollS1(c.pid)));
 		if (relay)
 			assert(!memcmp(rfrx + 2, payload, sizeof(payload)));
@@ -344,7 +460,8 @@ int main()
 	assert(pollAsyncRead(r) && !r.fault && r.reply == POLL_RECEIVED);
 	assert(!(pollEngineStatus() & 8));
 	clean();
-	testSwitchSession();
+	addressTests();
+	testSwitchSession(argc > 1);
 	testPeers();
 	testAuxiliary();
 	testPolicy6();

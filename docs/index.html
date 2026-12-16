@@ -537,7 +537,7 @@
    <p id="channelStatus" class="note" role="status"></p>
    <p class="note">Turn controllers off to save, then unplug and reconnect the puck. A lock pauses channel changes on this board in Switch Pro + gyro mode. Adaptive retries still work. Choose Auto and save to resume channel changes on the next boot.</p>
  </div>
- <p class="note">New Switch Pro setups default to D with emergency recovery enabled. Existing A selections stay on A. Normal uses measured channel changes and adaptive retries with recovery enabled. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
+ <p class="note">New Switch Pro setups default to D with emergency recovery enabled. Existing A selections stay on A. Normal uses measured channel changes and variable retry delays with recovery enabled. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
  </section>
  <details id="advanced7" open><summary>Advanced radio settings</summary>
  <div class="row setting" id="l5Legacy">
@@ -554,7 +554,7 @@
 </div>
 <p class="note" id="l5Hint" aria-live="polite"></p>
           <div class="row"><button id="l5Auto" class="primary">Cabinet Auto</button><button id="l5NoHop">Retry + scan only</button><button id="l5Base">Extras off</button></div>
-          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Link9 scans 39 channels at power-up. Charts show the 14 journal channels.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Learn retry timing<small>Favor delays that recover fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Learn retry timing"></button></label><label for="l5b32"><span>Measured channel moves<small>With one controller on Link9, a backup reply or three retries in 11 polls can trigger a move during play.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Group trials check delivery. Single-controller migration always requires fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
+          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Link9 scans 39 channels at power-up. Charts show the 14 journal channels.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Reply timing<small>Link12 checks for a reply address early and varies retry delays. Turn off for full waits and immediate retries.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Reply timing"></button></label><label for="l5b32"><span>Measured channel moves<small>With one controller on Link9, a backup reply or three retries in 11 polls can trigger a move during play.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Group trials check delivery. Single-controller migration always requires fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
           <p class="note">Changes save immediately. Startup scan and channel memory apply on the next boot. Standard loss recovery stays active in all presets. With extras off, a missed poll can still retry immediately.</p>
           <div class="colhead">Current boot · Radio conditions</div>
           <div id="l5Live" class="l5Plot"></div><div class="note" id="l5LiveInfo"></div>
@@ -2776,6 +2776,7 @@ function l5Name(flags){return flags===63?"Cabinet Auto":flags===7?"Retry + scan 
 function readL5(f){
   if(f?.length!==108||f[0]!==1||f[1]>63)return null;
   const a={flags:f[1],start:f[2],preferred:f[3],sweeps:f[4],trials:f[5],moves:f[6],returns:f[7],failed:f[8],from:f[9],to:f[10],oldDb:f[11],newDb:f[12],state:f[13],previous:f[14],ch:f[15],samples:u32(f,16),errors:u32(f,20),channels:[],arms:[]};
+  if((f[106]&240)===192)a.window={gated:u32(f,98)&0xffffff,early:u32(f,101)&0xffffff,large:u16(f,104),veto:f[106]&15,peak:f[107]};
   for(let b=56;b<98;b+=3)a.channels.push({ch:f[b],db:f[b+1],n:f[b+2]});
   for(let b=24;b<56;b+=8)a.arms.push([u32(f,b),u32(f,b+4)]);
   return a;
@@ -2787,7 +2788,11 @@ function l5Summary(a){
     "Channel trials "+a.trials+" · Completed moves "+a.moves+" (including "+a.returns+" returns) · Unsuccessful "+a.failed+" · "+(["monitoring","move requested","evaluating","return pending"][a.state]||"unknown"),
     "Previous preference "+(a.previous||"—")+" · Next preference "+(a.preferred||"—")];
   if(a.from)lines.push("Last request Ch "+a.from+" → "+a.to+" · Background "+db(a.oldDb)+" → "+db(a.newDb)+" dBm");
-  lines.push("Fresh replies / retries by added delay · "+a.arms.map(([n,w],i)=>(i*160)+" µs "+w+"/"+n).join(" · "));
+  if(a.window){
+    const w=a.window, sat=(x,n)=>x+(x===n?"+":""), slots=[1,2,3,4].filter(i=>w.veto&(1<<(i-1)));
+    lines.push("Link12 timing · "+sat(w.early,16777215)+" early closes / "+sat(w.gated,16777215)+" gated polls · "+sat(w.large,65535)+" valid F1 replies over 96 bytes · slowest reply address (bare-poll equivalent) "+(w.peak?(w.peak===255?"over 1016":"≤"+w.peak*4)+" µs":"—")+" · timing veto on "+(slots.length?"controller "+slots.join(", "):"no slots"));
+  }
+  lines.push("Fresh replies / retries by added delay · "+a.arms.map(([n,w],i)=>(i*(a.window?500:160))+" µs "+w+"/"+n).join(" · "));
   lines.push("Background dBm by channel · "+a.channels.map(c=>c.ch+" "+db(c.db)).join(" · "));
   return lines.join("\n");
 }

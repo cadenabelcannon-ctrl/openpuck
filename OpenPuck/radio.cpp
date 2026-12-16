@@ -49,7 +49,7 @@ bool saveRfStartupLastGoodChannel(uint8_t channel)
 	return true;
 }
 
-uint8_t rfrx[100], rftx[100];
+alignas(4) uint8_t rfrx[132], rftx[100];
 uint32_t g_rfRxCount = 0;
 
 // Puck-link config decoded from real-puck capture: puck TX = Ble_2Mbit, ENDIAN=Big (MSB-first), NO whitening,

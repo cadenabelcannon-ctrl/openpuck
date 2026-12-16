@@ -173,7 +173,18 @@ static void scanTests()
 	assert(policy.scans == 118);
 	assert(!policyTarget(ms));
 	uint8_t out[reportSize];
+	policy.retry.gated = 0x30201;
+	policy.retry.early = 9;
+	policy.retry.large = 276;
+	policy.retry.lateMask = 5;
+	policy.retry.maximum = 75;
 	link5Report(out);
+	assert(out[98] == 1 && out[99] == 2 && out[100] == 3 && out[101] == 9 &&
+	       out[104] == 20 && out[105] == 1 && out[106] == 0xc5 &&
+	       out[107] == 75);
+	resetRetryCounts();
+	assert(!policy.retry.gated && !policy.retry.large &&
+	       policy.retry.lateMask == 5);
 	assert(out[0] == 1 && out[1] == 63 && out[2] == 52 && out[4] == 3 &&
 	       out[16] == 118);
 	for (int j = 0; j < 64; j++) {
@@ -279,20 +290,27 @@ static void policyTest(uint32_t start)
 static void retryTests()
 {
 	Retry r;
-	unsigned successes = 0;
-	for (int i = 0; i < 1000; i++) {
-		uint8_t k = r.next();
-		r.observe(k, k == 2);
-		successes += k == 2;
+	unsigned arms[4] = {};
+	for (unsigned i = 0; i < 10000; i++) {
+		auto d = r.next(4000 * i);
+		assert(d && d <= 1500 && d % 500 == 0);
+		arms[d / 500]++;
 	}
-	assert(successes > 750 && r.best() == 2);
-	for (int i = 0; i < 1000; i++) {
-		uint8_t k = r.next();
-		r.observe(k, k == 1);
+	assert(arms[1] > 2000 && arms[2] > 4500 && arms[3] > 2000);
+	for (int i = 0; i < 8; i++) {
+		assert(!r.narrow(0));
+		r.sample(0, false, false, true, 342, 13);
 	}
-	assert(r.best() == 1);
-	printf("Synthetic retry timing test: %u of 1000 favorable offsets, then tracked a new optimum\n",
-	       successes);
+	for (int i = 0; i < 16; i++)
+		assert(r.narrow(0));
+	assert(!r.narrow(0) && r.narrow(0));
+	r.sample(0, false, false, true, 300, 1);
+	assert(!r.narrow(0) && r.lateMask == 1);
+	r.sample(1, false, false, false, 500, 1);
+	assert(r.lateMask == 1 && r.maximum == 75);
+	r.sample(1, false, false, true, 0, 1);
+	assert(r.lateMask == 3);
+	puts("Guarded address cutoff and retry bins passed");
 }
 #include "radio_telemetry.h"
 static uint32_t g_rfHopInputReportSeq[4], g_lastSessBeacon, g_lastChannelHopMs,

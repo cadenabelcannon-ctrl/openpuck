@@ -41,6 +41,25 @@ struct RadioWait {
 	}
 };
 
+constexpr uint32_t extraMask = 7u << 12;
+constexpr uint32_t savedUs = 1000;
+bool measuring;
+uint32_t packetConfig;
+
+bool addressResourcesFree()
+{
+	if ((NRF_PPI->CHEN & extraMask) || NRF_PPI->CHG[3] || NRF_PPI->CHG[4])
+		return false;
+	for (unsigned i = 0; i < 6; ++i)
+		if (NRF_PPI->CHG[i] & extraMask)
+			return false;
+	for (unsigned i = 12; i <= 14; ++i)
+		if (NRF_PPI->CH[i].EEP || NRF_PPI->CH[i].TEP ||
+		    NRF_PPI->FORK[i].TEP)
+			return false;
+	return true;
+}
+
 bool resourcesFree()
 {
 	const uint32_t mask = turnBit | launchBit | (3u << 10);
@@ -74,14 +93,20 @@ bool startClock()
 
 void release()
 {
-	NRF_PPI->CHENCLR = turnBit | launchBit | (3u << 10);
+	NRF_PPI->CHENCLR = turnBit | launchBit | (3u << 10) |
+			   (measuring ? extraMask : 0);
 	__DSB();
 	NRF_PPI->CHG[group] = 0;
-	for (unsigned i = turn; i <= 11u; ++i) {
+	if (measuring) {
+		NRF_PPI->CHG[3] = 0;
+		NRF_PPI->CHG[4] = 0;
+	}
+	for (unsigned i = turn; i <= (measuring ? 14u : 11u); ++i) {
 		NRF_PPI->CH[i].EEP = 0;
 		NRF_PPI->CH[i].TEP = 0;
 		NRF_PPI->FORK[i].TEP = 0;
 	}
+	measuring = false;
 	NRF_RADIO->SHORTS = 0;
 	if (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled) {
 		NRF_RADIO->EVENTS_DISABLED = 0;
@@ -93,6 +118,7 @@ void release()
 	}
 	NRF_RADIO->EVENTS_DISABLED = 0;
 	NRF_RADIO->EVENTS_END = 0;
+	NRF_RADIO->PCNF1 = packetConfig;
 	NRF_RADIO->PACKETPTR = (uintptr_t)rfrx;
 }
 }
@@ -201,7 +227,11 @@ bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 		   scan = c.stage == ExchangeStage::Survey;
 	const bool turnRx = !txOnly && !scan;
 	rfConfigIdle(c.channel);
-	// Proteus uses a 16-bit preamble for BLE 2M. Keep the 96-byte DMA cap.
+	// Only this in-place transaction owns the enlarged DMA buffer.
+	static_assert(sizeof(rfrx) >= replyFrame::maximum + 2, "RX DMA size");
+	packetConfig = NRF_RADIO->PCNF1;
+	if (turnRx && packetConfig == 0x01040060u)
+		NRF_RADIO->PCNF1 = 0x01040000u | replyFrame::maximum;
 	if (!scan && NRF_RADIO->PCNF0 == 0x00030008u)
 		NRF_RADIO->PCNF0 = 0x01030008u;
 	if (c.stage == ExchangeStage::Discovery)
@@ -243,6 +273,27 @@ bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 	} else
 		wire3(11, &NRF_RADIO->EVENTS_END,
 		      &NRF_TIMER1->TASKS_CAPTURE[3]);
+	// Reuse CC0 only after the TX launch channel disconnects. Keep
+	// TX ADDRESS and TX END away from both captures until DISABLED.
+	measuring = c.measureAddress &&
+		    (c.stage == ExchangeStage::Poll ||
+		     c.stage == ExchangeStage::Peer) &&
+		    data[0] == 0xe3 && addressResourcesFree();
+	const bool gate = measuring && c.gateAddress;
+	if (measuring) {
+		NRF_PPI->CHG[group] = turnBit | launchBit | (1u << 14);
+		NRF_PPI->CHG[4] = (1u << 11) | (1u << 12);
+		NRF_PPI->CHG[3] = transport::gateBit;
+		wire3(14, &NRF_RADIO->EVENTS_DISABLED,
+		      &NRF_PPI->TASKS_CHG[4].EN);
+		wire3(12, &NRF_RADIO->EVENTS_ADDRESS,
+		      &NRF_PPI->TASKS_CHG[3].DIS);
+		NRF_PPI->FORK[12].TEP =
+			(uintptr_t)&NRF_TIMER1->TASKS_CAPTURE[0];
+		if (gate)
+			wire3(13, &NRF_TIMER1->EVENTS_COMPARE[3],
+			      &NRF_RADIO->TASKS_DISABLE);
+	}
 	const uint32_t span =
 		scan   ? 180u :
 		txOnly ? 400u :
@@ -251,7 +302,7 @@ bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 		c.stage == ExchangeStage::Discovery ?
 			 1000u :
 			 112u + 4u * len +
-				 (c.stage == ExchangeStage::Relay ? 400u :
+				 (c.stage == ExchangeStage::Relay ? 750u :
 								    1200u);
 	const bool main = c.stage == ExchangeStage::Poll;
 	window3.armedMs = millis();
@@ -270,11 +321,19 @@ bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 	window3.deadline = window3.launch + span;
 	NRF_TIMER1->CC[0] = window3.launch;
 	NRF_TIMER1->CC[2] = window3.deadline;
+	if (measuring) {
+		// Allow 200 us after the TX allowance to acquire an address.
+		// The independent CC2 remains armed for truncated payloads.
+		NRF_TIMER1->CC[3] = window3.deadline - savedUs;
+		NRF_TIMER1->EVENTS_COMPARE[3] = 0;
+	}
 	NRF_TIMER1->EVENTS_COMPARE[0] = 0;
 	NRF_TIMER1->EVENTS_COMPARE[2] = 0;
 	__DMB();
-	transport::mailbox.open(txOnly, scan);
-	NRF_PPI->CHENSET = (turnRx ? turnBit : 0u) | launchBit | (3u << 10);
+	transport::mailbox.open(txOnly, scan, gate);
+	NRF_PPI->CHENSET = (turnRx ? turnBit : 0u) | launchBit | (1u << 10) |
+			   (measuring ? (1u << 14) : (1u << 11)) |
+			   (gate ? transport::gateBit : 0);
 	__DSB();
 	__set_PRIMASK(mask);
 	slip3 = main && tracked ? window3.launch - target : 0;
@@ -304,7 +363,12 @@ bool pollAsyncRead(ExchangeResult &result)
 	const bool turned = box.txOnly || box.survey ||
 			    !(NRF_PPI->CHEN & turnBit);
 	const bool ended = box.survey || NRF_RADIO->EVENTS_END;
-	const bool timeout = NRF_TIMER1->EVENTS_COMPARE[2];
+	result.measured = measuring;
+	result.gated = box.gated;
+	result.early = box.earlyTimeout() && !box.crc;
+	result.addressUs =
+		measuring && box.crc ? NRF_TIMER1->CC[0] - window3.launch : 0;
+	const bool timeout = NRF_TIMER1->EVENTS_COMPARE[2] || result.early;
 	const bool failed = !launched || !turned || !idle || !ended ||
 			    (!box.txOnly && !box.crc && !timeout);
 	if (irq)
@@ -312,7 +376,9 @@ bool pollAsyncRead(ExchangeResult &result)
 	else
 		++transport::stats().watchdog;
 	result.launchUs = window3.launch;
-	result.receivedUs = box.crc ? box.end : window3.deadline;
+	result.receivedUs =
+		box.crc ? box.end :
+			  window3.deadline - (result.early ? savedUs : 0);
 	if (box.survey)
 		NRF_RADIO->TASKS_RSSISTOP = 1;
 	release();

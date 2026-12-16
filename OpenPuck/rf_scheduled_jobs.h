@@ -19,7 +19,7 @@ static void finishAuxiliary(const ExchangeResult &r)
 	if (stage == ExchangeStage::Move) {
 		bool ack = !r.fault && r.reply == POLL_RECEIVED &&
 			   (rfrx[1] & 7) == (exchange.tag() & 7) &&
-			   (!rfrx[0] || (rfrx[0] <= 96 &&
+			   (!rfrx[0] || (rfrx[0] <= replyFrame::maximum &&
 					 (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
 		if (ack && rfrx[0]) {
 			auto k = exchange.slot;
@@ -39,7 +39,8 @@ static void finishAuxiliary(const ExchangeResult &r)
 	} else if (stage == ExchangeStage::Handoff) {
 		bool ok = r.reply == POLL_RECEIVED &&
 			  (rfrx[1] & 7) == (exchange.tag() & 7) &&
-			  (!rfrx[0] || (rfrx[0] <= 96 && rfrx[2] == 0xf1));
+			  (!rfrx[0] ||
+			   (rfrx[0] <= replyFrame::maximum && rfrx[2] == 0xf1));
 		finishTransferPhase(ok);
 	} else if (!r.fault)
 		++transport::stats().beacons;

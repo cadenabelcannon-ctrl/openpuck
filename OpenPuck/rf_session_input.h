@@ -1,7 +1,7 @@
 #pragma once
 
 static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
-			     bool crcok);
+			     bool crcok, uint8_t limit = replyFrame::maximum);
 
 // TX one connected packet [LEN][S1][payload] on channel ch, then RX the reply into rfrx; decodes 0xF1.
 // rxWinUs overrides the reply-wait window (0 = use g_rxWin). Pass a tiny value for NO-ACK relays that expect
@@ -44,7 +44,7 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 	const bool got = NRF_RADIO->EVENTS_END;
 	NRF_RADIO->EVENTS_END = 0;
 	const uint8_t rxlen = rfDecodeReply(slot, ch, plen ? payload[0] : 0,
-					    got, NRF_RADIO->CRCSTATUS & 1);
+					    got, NRF_RADIO->CRCSTATUS & 1, 96);
 	NRF_RADIO->TASKS_DISABLE = 1;
 	RWAIT_DISABLED();
 	NRF_RADIO->EVENTS_DISABLED = 0;
@@ -54,7 +54,7 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 }
 
 static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
-			     bool crcok)
+			     bool crcok, uint8_t limit)
 {
 	uint8_t rxlen = 0;
 	if (got) {
@@ -64,8 +64,7 @@ static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
 			g_stCrc[slot]++;
 			g_qosBad++;
 		}
-		// F1 input ~46B; 0x43-augmented ~66B -> allow up to MAXLEN(96)
-		if (crcok && rxlen && rxlen <= 96) {
+		if (crcok && rxlen && rxlen <= limit) {
 			// reply type byte (proven offset from captures)
 			uint8_t rtype = rfrx[2];
 			// Only OUR controller's replies (F-type: 0xF1 input / 0xF2 disconnect / 0xF3 status) mark the link
@@ -190,7 +189,8 @@ static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
 				while (idx + 1 < end) {
 					uint8_t tlen = rfrx[idx],
 						ttype = rfrx[idx + 1];
-					if (tlen == 0)
+					if (!replyFrame::complete(idx, tlen,
+								  end))
 						break;
 					// Only a FULL input report that fits entirely in rfrx: a short or late/garbled TLV must not let
 					// the decode read past the RF buffer (corrupts rftx/RAM -> eventual crash).
