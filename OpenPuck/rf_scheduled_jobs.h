@@ -52,7 +52,15 @@ static void scheduleAuxiliary()
 		return;
 	const uint32_t now = millis();
 	auto &m = adaptive::engine().move;
-	if (m.sending()) {
+	const bool connected = anySlotLinkUp();
+	const int peer = m.sending() ? m.slot : g_curSlot;
+	const bool eligible = peer >= 0 && peer < NSLOT && g_slot[peer].used &&
+			      !g_slotPoweredOff[peer] && g_connReplyMs[peer];
+	const uint32_t age = eligible ? now - g_connReplyMs[peer] : 0;
+	const bool priority = transport::Scheduler::rendezvous(
+		age, now - g_lastDisc, connected, eligible, m.sending(),
+		pollEngineRoom(1250u));
+	if (m.sending() && !priority) {
 		if (!pollEngineRoom(1700u))
 			return;
 		uint8_t data[] = { 0xe4, m.target(), 2, 80 };
@@ -69,19 +77,22 @@ static void scheduleAuxiliary()
 		}
 		return;
 	}
-	bool connected = anySlotLinkUp();
 	bool focus = !g_slotPoweredOff[g_curSlot] && g_connReplyMs[g_curSlot] &&
 		     PollCycle::focus(now - g_connReplyMs[g_curSlot]);
 	bool small = pollEngineRoom(600u), large = pollEngineRoom(1250u);
-	if (!small) {
+	if (!small || (priority && !large)) {
 		++transport::stats().deferrals;
 		return;
 	}
-	auto job = transport::scheduler().choose(
-		g_curSlot, connected, focus,
-		g_e1keepalive ? now - g_lastSessBeacon : 0, now - g_lastDisc,
-		(policy.flags & spectrum::Background) && !g_rfChGroupActive,
-		small, large);
+	auto job = priority ?
+			   transport::Job::Discovery :
+			   transport::scheduler().choose(
+				   g_curSlot, connected, focus,
+				   g_e1keepalive ? now - g_lastSessBeacon : 0,
+				   now - g_lastDisc,
+				   (policy.flags & spectrum::Background) &&
+					   !g_rfChGroupActive,
+				   small, large);
 	if (job == transport::Job::Scan) {
 		policyBackground();
 		return;
@@ -93,8 +104,10 @@ static void scheduleAuxiliary()
 	for (unsigned i = 0; i < NSLOT; i++)
 		if (g_slot[i].used)
 			saved |= 1u << i;
-	const int s = transport::scheduler().advertise(disc, saved, g_curSlot,
-						       focus && !disc);
+	const int s = priority ?
+			      peer :
+			      transport::scheduler().advertise(
+				      disc, saved, g_curSlot, focus && !disc);
 	if (s < 0 || !buildHostFrame(s))
 		return;
 	exchange.begin(s, disc ? 2 : g_sessCh, rftx[1], 0, 0);
@@ -102,6 +115,8 @@ static void scheduleAuxiliary()
 				ExchangeStage::Beacon;
 	radioBeat(3, s, exchange.channel, false);
 	if (pollAsyncArm(exchange, rftx + 2, 18)) {
+		if (priority)
+			transport::stats().slot[s].discovery(age, m.sending());
 		if (disc)
 			g_lastDisc = now;
 		else

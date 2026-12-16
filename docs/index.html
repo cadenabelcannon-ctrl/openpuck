@@ -2865,6 +2865,11 @@ function parseL6(f){
      lines=lines.map(x=>x.replace("Link8 probe · 12–499 ms since reply","Link9 rotation · 10.01–500 ms from first miss").replace("only retries after a matching reply counted","rotation requires a matching reply").replace("Link8 migrations","Link9 migrations").replace(" retries · next home poll within 8 ms after fresh retry"," attempts · next home poll within 8 ms after fresh response"));
      lines.push("Link9 reconciliation · "+u32(f,b)+" searches · "+u32(f,b+4)+" probes · old primary "+u32(f,b+8)+" · new primary "+u32(f,b+12),
       "Expired searches (500 ms) · "+u32(f,b+16)+" · combined rumble polls "+(u16(f,b+20)===65535?"65535+":u16(f,b+20)));
+   }else if(tag===8){
+     if(len!==22)return null;
+     lines.push("Link10 discovery · "+u32(f,b)+" targeted E1 arms · "+u32(f,b+4)+" E4 deferrals · earliest gap age "+(u16(f,b+12)===65535?"—":u16(f,b+12)+" ms"),
+       "Fresh input gaps 500–2499 ms · "+u32(f,b+8)+" · longest "+(u16(f,b+14)?u16(f,b+14)+" ms":"—"),
+       "F3 protocol reports · v0 "+u16(f,b+16)+" · v1 "+u16(f,b+18)+" · unknown "+u16(f,b+20));
    }else if(tag===3){
      if(len!==1 || lock)return null;
      lock={channel:f[b]&127,verified:!(f[b]&128)};

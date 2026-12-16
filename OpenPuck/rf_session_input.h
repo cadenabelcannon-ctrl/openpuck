@@ -155,10 +155,12 @@ static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
 							" -> cooldown 2.5s (beacon+poll paused)" :
 							"");
 			}
-			// F3 = controller status/version reply (reply to E7 handshake, byte[6]=version)
+			// F3 carries a protocol version immediately after the type.
 			if (rtype == 0xF3) {
 				g_stF3++;
-				g_connF3v = rfrx[6];
+				g_connF3v =
+					transport::stats().slot[slot].protocol(
+						rfrx + 2, rxlen);
 				if (g_connVerbose &&
 				    Serial.availableForWrite() > 40) {
 					Serial.print("  F3 ");

@@ -4,7 +4,22 @@
 static void testAuxiliary()
 {
 	using namespace transport;
-	selection = POLL_ASYNC;
+	for(unsigned age=300; age<=1600; ++age){
+ for(unsigned d=0; d<=40; ++d){
+ assert(Scheduler::rendezvous(age,d,false,true,false,true)==(age>=500&&age<1000&&d>=40));
+ assert(Scheduler::rendezvous(age,d,false,true,true,true)==(age>=500&&age<1500&&d>=(age<1000?40u:8u)));
+ assert(!Scheduler::rendezvous(age,d,true,true,true,true));
+ assert(!Scheduler::rendezvous(age,d,false,false,true,true));
+ assert(!Scheduler::rendezvous(age,d,false,true,true,false));
+ }}
+ Timeline diag;
+ uint8_t f3[]={0xf3,1,0,0,0};
+ assert(diag.protocol(f3,1)==255 && diag.protocol(f3,5)==1);
+ f3[1]=0;assert(diag.protocol(f3,2)==0);
+ f3[1]=2;assert(diag.protocol(f3,2)==255 && diag.versions[2]==2);
+ diag.discovery(531,true);diag.discovery(505,false);
+ assert(diag.targeted==2 && diag.earliest==505 && diag.deferredMoves==1);
+ selection = POLL_ASYNC;
 	pollEngineReset();
 	pollEngineSelect(true, true);
 	PollCycle c;
@@ -185,7 +200,7 @@ static void testPolicy6()
 	assert(!out[0] && !out[recordSize + 1] && out[1] == 1 && out[3] == 42 &&
 	       out[6] == 11 && out[46] == 5 && out[47] == 46 && out[54] == 1 &&
 	       out[56] == 1 && out[58] == 1 && out[78] == 1 && out[84] == 1 &&
-	       out[94] == 6 && out[118] == 7 && out[142] == 2 &&
+	       out[94] == 6 && out[118] == 7 && out[142] == 8 && out[166]==2 &&
 	       out[214] == 2 && out[238] == 3);
 	puts("Link6 all bond masks, deadline priority, recovery, channel gates, freeze timeline and timer wrap passed");
 }
