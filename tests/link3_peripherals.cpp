@@ -146,7 +146,7 @@ static uint8_t tuned;
 static void rfConfigIdle(uint8_t ch)
 {
 	tuned = ch;
-	assert(ch == 52 || ch == 2 || ch == 80);
+	assert(ch == 52 || ch == 2 || ch == 80 || ch == 8);
 	radio.PACKETPTR = (uintptr_t)rfrx;
 }
 static int modelPeer = -1;

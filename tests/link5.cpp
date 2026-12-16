@@ -299,6 +299,7 @@ static uint32_t g_rfHopInputReportSeq[4], g_lastSessBeacon, g_lastChannelHopMs,
 	g_qosLastHopMs;
 static uint8_t g_recoveryTargetChannel, g_statsCh, g_channelPolicyPending,
 	liveMask = 1;
+static const int LS_CAUSE_OTHER = 0;
 static const int LS_CAUSE_HITCH = 1;
 static uint8_t rfChannelLiveMask(uint32_t)
 {
@@ -370,6 +371,29 @@ static void migrationTest()
 	assert(m.backup == 1 && m.burst == 1 && m.ack == 2 && m.verified == 1 &&
 	       m.reversed == 1 && m.restored == 1);
 	assert(g_sessCh == 8 && !g_rfChGroupActive && policy.failures == 1);
+	assert(e.hunt.active());
+	e.hunt.observe(0, 8, true);
+	scoredStart(6120);
+	assert(!e.hunt.active() && m.foundOld == 1);
+	e.result(0, 8, true, true, true, 12000);
+	assert(scoredStart(12000));
+	uint8_t target = e.move.to;
+	scoredProgress(12510);
+	scoredProgress(13020);
+	assert(!g_rfChGroupActive && e.hunt.matches(0, 8));
+	e.hunt.observe(0, 2, true);
+	e.hunt.observe(0, 80, true);
+	e.hunt.observe(1, target, true);
+	e.hunt.observe(0, target, false);
+	scoredStart(13024);
+	assert(!e.hunt.found && g_sessCh == 8);
+	e.hunt.observe(0, target, true);
+	scoredStart(13028);
+	assert(!e.hunt.active() && g_sessCh == target && m.foundNew == 1);
+	e.hunt.begin(0, target, 8);
+	liveMask = 3;
+	scoredStart(13032);
+	assert(!e.hunt.active());
 }
 int main()
 {

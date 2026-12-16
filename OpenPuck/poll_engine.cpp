@@ -159,6 +159,11 @@ void wire3(unsigned channel, volatile uint32_t *event, volatile uint32_t *task)
 
 // Adafruit micros() can be DWT->CYCCNT / 64 and wrap after
 // 2^26 us. Keep absolute USB deadlines and RF samples in TIMER1.
+uint32_t pollLaunchEstimate()
+{
+	auto copy = plan;
+	return copy.schedule(ticks(), PollPlan::asyncLead);
+}
 uint32_t pollAsyncClock()
 {
 	return ticks();

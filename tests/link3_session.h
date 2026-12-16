@@ -61,8 +61,19 @@ static bool rfConnFlushRelay(int, int)
 {
 	return false;
 }
-static uint8_t rfTakeRelay(uint8_t *, bool)
+static bool pendingBuzz;
+static uint8_t rfTakeRelay(uint8_t *p, bool, bool pollOnly = false)
 {
+	if (pollOnly && pendingBuzz) {
+		pendingBuzz = false;
+		memset(p, 0, 13);
+		p[0] = 0xe3;
+		p[1] = 10;
+		p[2] = 5;
+		p[3] = 0x80;
+		p[4] = 4;
+		return 13;
+	}
 	return 0;
 }
 static uint8_t rfConnTx(int, int, uint8_t *, int, int = 0)
@@ -114,6 +125,10 @@ static void testSwitchSession()
 		// Start on controller 3. Inject three short fades, then a
 		// two-second loss. Only controller 1 answers after the loss.
 		ms = 5000 + n * 4;
+		if (n == 2000)
+			pendingBuzz = true;
+		if (n == 1602)
+			adaptive::engine().hunt.begin(0, 52, 8);
 		if (n == 1800)
 			policy.flags = spectrum::Timing;
 		at(n ? target - 1750 : target - 24);
@@ -166,6 +181,11 @@ static void testSwitchSession()
 				continue;
 			}
 			assert(++attempts <= 2);
+			if (n == 2000) {
+				assert(!pendingBuzz && rfrx[0] == 13 &&
+				       rfrx[2] == 0xe3 && rfrx[4] == 5 &&
+				       rfrx[5] == 0x80 && rfrx[6] == 4);
+			}
 			if (attempts == 2) {
 				assert(timer.CC[0] ==
 				       us + 24 +
@@ -179,16 +199,22 @@ static void testSwitchSession()
 			at(us + 92);
 			end();
 			assert(exchange.channel == 52 && g_sessCh == 52);
-			if (attempts == 1)
+			if (attempts == 1 && n < 200)
 				assert(tuned == 52);
-			if (tuned != 52) {
+			if (n >= 1602 && n <= 1604) {
+				assert(exchange.reconciling);
+				assert(tuned == (attempts == 1 ? 52 :
+						 n == 1603     ? 2 :
+								 8));
+				good = attempts == 2 && n >= 1603;
+			} else if (tuned != 52) {
 				assert(transport::stats().slot[g_curSlot].ready);
 				if (n >= 1000 && n < 1249)
-					assert(n < 1124);
+					assert(n < 1125);
 				if (n > 1100 && n < 1124)
 					late = true;
-				assert(attempts == 2 &&
-				       (tuned == 2 || tuned == 80));
+				assert(tuned == 2 || tuned == 80);
+				good = false;
 				if (n >= 200 && n < 350 &&
 				    n % 50 >= (tuned == 2 ? 4 : 7) &&
 				    !answers[tuned == 80]) {
@@ -211,10 +237,18 @@ static void testSwitchSession()
 					    -1;
 			rfAsyncService();
 		}
+		if (n == 1603)
+			assert(!adaptive::engine().hunt.found);
+		if (n == 1604) {
+			assert(adaptive::engine().hunt.found == 8);
+			assert(transport::stats().slot[0].moves.probes == 3);
+			adaptive::engine().hunt.cancel();
+		}
 		clean();
 		target += 4000;
 	}
 	assert(late && maps >= 3);
+	assert(transport::stats().slot[0].moves.combined == 1);
 	auto &samples = transport::stats().slot[2].sample;
 	assert(answers[0] && answers[1] && samples[1].fresh == 1 &&
 	       samples[2].fresh == 1);

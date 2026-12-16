@@ -32,6 +32,16 @@ static void scoredProgress(uint32_t now, bool ack = false)
 	rfLinkQualityResetWindow(m.slot);
 	if (action == adaptive::Move::Retune)
 		return;
+	// End the exclusive transition even if the controller was switched off.
+	// Continue checking both candidate primaries in ordinary poll slots.
+	if (before == adaptive::Move::Reverse &&
+	    action == adaptive::Move::Restore && g_connOn &&
+	    !g_slotPoweredOff[m.slot] && !g_channelLock &&
+	    strictSwitchPolling()) {
+		e.hunt.begin(m.slot, m.from, m.to);
+		++log.hunts;
+	}
+	e.search[m.slot].clear();
 	rfChannelGroupAbort();
 	g_lastChannelHopMs = g_qosLastHopMs = now;
 	g_recoveryTargetChannel = 0;
@@ -53,6 +63,39 @@ static bool scoredStart(uint32_t now)
 	if (e.move.phase != adaptive::Move::Idle) {
 		scoredProgress(now);
 		return true;
+	}
+	auto &h = e.hunt;
+	if (h.active()) {
+		if (radioInFlight())
+			return true;
+		const uint8_t others = rfChannelLiveMask(now) & ~(1u << h.slot);
+		if (others || g_channelLock || g_rfChGroupActive ||
+		    !strictSwitchPolling() || !g_connOn ||
+		    g_slotPoweredOff[h.slot] || g_sessCh != h.oldCh ||
+		    rfJournalBuilderActive() || g_ambientSurveyManual) {
+			h.cancel();
+		} else if (h.found) {
+			auto &line = transport::stats().slot[h.slot];
+			if (h.found == h.newCh) {
+				++line.moves.foundNew;
+				linkStatsLogMove(h.oldCh, h.newCh,
+						 LS_CAUSE_OTHER, true, now);
+				g_sessCh = g_statsCh = h.newCh;
+				g_lastSessBeacon = 0;
+				g_lastChannelHopMs = g_qosLastHopMs = now;
+				rfChannelHistorySyncResidence();
+				rfChannelRecoverySyncResidence();
+				rfLinkQualityResetWindow(h.slot);
+				e.blocked = 0;
+			} else
+				++line.moves.foundOld;
+			line.connected(g_sessCh, true);
+			e.search[h.slot].clear();
+			e.last = now;
+			policy.resetWindow(g_sessCh, now);
+			h.cancel();
+		}
+		return false;
 	}
 	if (g_channelLock || !g_qos || !(policy.flags & spectrum::Moves) ||
 	    !g_connOn || !strictSwitchPolling() || !pollAsyncSelected() ||

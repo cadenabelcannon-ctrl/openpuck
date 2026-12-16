@@ -1,5 +1,5 @@
 #pragma once
-#include <stdint.h>
+#include "radio_search.h"
 
 // Volatile and independent of the 14-entry flash journal. RSSI is a magnitude.
 namespace adaptive
@@ -55,6 +55,7 @@ struct Move {
 	uint8_t slot = 0, from = 0, to = 0;
 	uint32_t since = 0, sequence = 0;
 	unsigned step = 0;
+	bool wide = false;
 	bool sending() const
 	{
 		return phase == Send || phase == Reverse;
@@ -63,11 +64,15 @@ struct Move {
 	{
 		return phase == Reverse ? from : to;
 	}
-	uint8_t tune(uint32_t now) const
+	uint8_t tune(uint32_t now)
 	{
+		if (!wide && now - since >= 10) {
+			wide = true;
+			step = 0;
+		}
 		uint8_t list[] = { phase == Reverse ? to : from, target(), 2,
 				   80 };
-		return list[step % (now - since < 10 ? 2 : 4)];
+		return list[step % (wide ? 4 : 2)];
 	}
 	void start(uint8_t s, uint8_t old, uint8_t dest, uint32_t now)
 	{
@@ -76,6 +81,7 @@ struct Move {
 		to = dest;
 		phase = Send;
 		since = now;
+		wide = false;
 		step = 0;
 	}
 	enum Action { Wait, Retune, Commit, Restore };
@@ -95,6 +101,7 @@ struct Move {
 		}
 		if (now - since >= (phase == Verify ? 100u : 510u)) {
 			phase = Reverse;
+			wide = false;
 			step = 0;
 			since = now;
 		}
@@ -104,6 +111,8 @@ struct Move {
 struct Engine {
 	Band air[bands];
 	Move move;
+	Search search[4];
+	Reconcile hunt;
 	uint16_t history[4] = {};
 	uint8_t home[4] = {}, pending = 0, blocked = 0, alternate = 0;
 	uint32_t at[4] = {}, last = 0;
@@ -139,7 +148,7 @@ struct Engine {
 		return choice;
 	}
 	void result(unsigned s, uint8_t ch, bool ok, bool retry, bool backup,
-		    uint32_t now)
+		    uint32_t now, bool firstBackup = false)
 	{
 		if (s >= 4 || !primary(ch) || move.phase != Move::Idle)
 			return;
@@ -149,7 +158,7 @@ struct Engine {
 		}
 		home[s] = ch;
 		at[s] = now;
-		if (retry)
+		if (retry && !firstBackup)
 			band(ch).packet(false);
 		if (!backup)
 			band(ch).packet(ok);

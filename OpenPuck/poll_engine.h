@@ -21,5 +21,6 @@ struct ExchangeResult {
 bool pollAsyncArm(const PollCycle &cycle, const uint8_t *data, uint8_t len);
 bool pollAsyncRead(ExchangeResult &result);
 bool pollAsyncSelected();
+uint32_t pollLaunchEstimate();
 uint32_t pollAsyncClock();
 bool pollSurveyClock();

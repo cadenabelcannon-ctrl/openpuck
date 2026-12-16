@@ -108,7 +108,8 @@ struct PollCycle {
 	uint32_t seq, f1;
 	bool recovery;
 	uint16_t retryOffset;
-	uint8_t sampleArm;
+	uint8_t sampleArm, physical;
+	bool reconciling, firstBackup, combined;
 
 	static bool focus(uint32_t elapsed)
 	{
@@ -128,6 +129,8 @@ struct PollCycle {
 		recovery = false;
 		retryOffset = 0;
 		sampleArm = 0;
+		physical = ch;
+		reconciling = firstBackup = combined = false;
 	}
 
 	bool retry(bool got, bool live, bool room)

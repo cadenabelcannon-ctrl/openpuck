@@ -175,7 +175,8 @@ void rfConnQueueHapticRelay();
 // count relay TXs separately from poll cycles.
 bool rfConnFlushRelay(uint8_t ch, uint8_t s1);
 #define RELAY_FRAME_SIZE (5u + RELAY_MAXP + 3u)
-uint8_t rfTakeRelay(uint8_t (&payload)[RELAY_FRAME_SIZE], bool latestRumble);
+uint8_t rfTakeRelay(uint8_t (&payload)[RELAY_FRAME_SIZE], bool latestRumble,
+		    bool pollOnly = false);
 // times a relay-ring drain hit its iteration cap (head/tail desync or corruption) -- non-zero means we caught
 // and recovered from what would otherwise be an IRQ-off watchdog hang. Surfaced on the WebUSB panel.
 extern volatile uint16_t g_ringFault;

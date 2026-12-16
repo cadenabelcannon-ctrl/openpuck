@@ -88,22 +88,80 @@ static void closeAsync(bool fault = false)
 
 static uint8_t attemptChannel(const PollCycle &c)
 {
-	if (c.stage != ExchangeStage::Retry)
-		return c.channel;
-	return c.sampleArm == 2 ? 2 : c.sampleArm == 3 ? 80 : c.channel;
+	return c.stage == ExchangeStage::Retry ||
+			       c.stage == ExchangeStage::Poll ||
+			       c.stage == ExchangeStage::Peer ?
+		       c.physical :
+		       c.channel;
 }
 static void startAsyncPoll()
 {
 	// Only the radio transaction retunes. Keep the logical poll,
 	// session address, packet ID and subsequent relay on the home link.
+	auto &e = adaptive::engine();
+	auto &c = exchange;
+	auto &line = transport::stats().slot[c.slot];
+	bool retry = c.stage == ExchangeStage::Retry;
+	bool solo = !peers && !probe && c.stage != ExchangeStage::Peer &&
+		    !g_channelLock && !g_rfChGroupActive &&
+		    g_rfChHandoffState == RF_CH_IDLE;
+	c.reconciling = solo && e.hunt.matches(c.slot, c.channel);
+	c.physical = c.channel;
+	c.sampleArm = 0;
+	if (c.reconciling) {
+		if (retry)
+			c.physical = e.hunt.retry();
+	} else {
+		bool wasExpired = e.search[c.slot].expired;
+		c.sampleArm = e.search[c.slot].choose(
+			c.channel,
+			retry ? pollAsyncClock() + PollPlan::guard +
+					c.retryOffset :
+				pollLaunchEstimate(),
+			solo && line.ready && line.home == c.channel &&
+				!e.hunt.active());
+		if (!wasExpired && e.search[c.slot].expired &&
+		    adaptive::primary(c.channel)) {
+			auto &b = e.band(c.channel);
+			b.total = b.bad = 10;
+			++line.moves.expired;
+		}
+		if (c.sampleArm == 2)
+			c.physical = 2;
+		if (c.sampleArm == 3)
+			c.physical = 80;
+	}
+	if (!retry)
+		c.firstBackup = c.physical != c.channel;
 	PollCycle tx = exchange;
 	tx.channel = attemptChannel(tx);
 	radioBeat(exchange.stage == ExchangeStage::Poll ? 1 : 6, exchange.slot,
 		  tx.channel, false);
-	static const uint8_t e3 = 0xe3;
-	if (!pollAsyncArm(tx, &e3, 1)) {
+	// A retry must carry the same E3 bytes and packet ID. Only one
+	// exchange owns the radio until this cycle finishes.
+	static uint8_t frame[RELAY_FRAME_SIZE];
+	static uint8_t length;
+	if (!retry) {
+		length = 0;
+		if (solo && !e.hunt.active() && !c.sampleArm &&
+		    transport::scheduler().link[c.slot].state ==
+			    transport::State::Healthy &&
+		    !e.search[c.slot].missing) {
+			length = rfTakeRelay(frame, true, true);
+		}
+		c.combined = length != 0;
+		if (!length) {
+			length = 1;
+			frame[0] = 0xe3;
+		}
+	}
+	if (!pollAsyncArm(tx, frame, length)) {
 		link3Fault(exchange.slot);
 		closeAsync(true);
+	} else if (!retry && c.combined) {
+		if (line.moves.combined < 65535)
+			++line.moves.combined;
+		++g_stRelay[c.slot];
 	}
 }
 
@@ -129,8 +187,10 @@ void rfAsyncService()
 			(!rfrx[0] || (rfrx[0] <= 96 &&
 				      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
 		timeline.response(match);
-		if (match)
+		if (match) {
+			adaptive::engine().search[k].clear();
 			timeline.lastRxUs = r.receivedUs;
+		}
 		// An ACK payload can also carry input. Keep button edges without
 		// counting a setup reply as a second E3 poll.
 		if (match && rfrx[0]) {
@@ -165,11 +225,23 @@ void rfAsyncService()
 	const bool accepted = r.reply == POLL_RECEIVED && rfrx[0] &&
 			      rfrx[0] <= 96 &&
 			      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3);
-	const bool alternate = c.stage == ExchangeStage::Retry &&
-			       c.sampleArm > 1;
-	if (c.stage == ExchangeStage::Poll || c.stage == ExchangeStage::Peer)
+	const bool alternate = !relay && c.physical != c.channel;
+	auto &engine = adaptive::engine();
+	if (relay && (updated || accepted))
+		engine.search[k].clear();
+	if (!relay) {
+		engine.search[k].observed(c.channel, r.launchUs,
+					  updated || accepted);
+		if (c.reconciling) {
+			if (c.stage == ExchangeStage::Retry)
+				++timeline.moves.probes;
+			engine.hunt.observe(k, c.physical, updated);
+		}
+	}
+	if (!alternate &&
+	    (c.stage == ExchangeStage::Poll || c.stage == ExchangeStage::Peer))
 		timeline.primary(c.channel, r.launchUs, updated);
-	if (c.stage == ExchangeStage::Retry && c.sampleArm)
+	if (!relay && c.sampleArm)
 		timeline.retryResult(c.sampleArm, c.channel, r.launchUs,
 				     accepted, updated);
 	if (updated || accepted)
@@ -185,12 +257,12 @@ void rfAsyncService()
 			     c.stage == ExchangeStage::Retry);
 	}
 	radioBeat(2, k, attemptChannel(c), updated);
-	if (!relay && !alternate)
+	if (!relay && !alternate && !c.reconciling)
 		observeRadio(k, c.channel, updated,
 			     c.stage == ExchangeStage::Retry, millis());
 	if (updated)
 		switchProCapture(k, r.receivedUs);
-	if (!alternate && c.opcode == 0xe3)
+	if (!alternate && !c.reconciling && c.opcode == 0xe3)
 		rfLinkQualityNotePoll(k, got != 0);
 	if (relay) {
 		closeAsync();
@@ -206,11 +278,13 @@ void rfAsyncService()
 	link4Attempt(k, c.channel, r.reply == POLL_MISS,
 		     r.reply == POLL_BAD_CRC, c.stage == ExchangeStage::Retry,
 		     g_rfHopInputReportSeq[k] != seq, millis());
-	if (c.stage == ExchangeStage::Retry && !alternate)
+	if (c.stage == ExchangeStage::Retry && !alternate && !c.firstBackup &&
+	    !c.reconciling)
 		policy.retry.observe(c.retryOffset / 160u,
 				     g_rfHopInputReportSeq[k] != seq);
 	const bool extra = !g_slotPoweredOff[k] && path.extraRetry(millis());
-	const bool retryable = live || extra;
+	const bool retryable = live || extra ||
+			       (c.reconciling && !g_slotPoweredOff[k]);
 	if (!got && retryable && !peers &&
 	    (c.stage == ExchangeStage::Poll ||
 	     c.stage == ExchangeStage::Peer) &&
@@ -224,24 +298,16 @@ void rfAsyncService()
 	const bool solo = c.stage == ExchangeStage::Poll && !probe;
 	if (!adaptive::engine().move.sending() && !peers &&
 	    c.retry(got, retryable, pollEngineRoom(1650u + c.retryOffset))) {
-		c.sampleArm = transport::stats().slot[k].choose(
-			c.channel,
-			pollAsyncClock() + PollPlan::guard + c.retryOffset,
-			!solo ||
-				(uint32_t)(millis() - g_connReplyMs[k]) >=
-					500u ||
-				!timeline.ready || timeline.home != c.channel ||
-				g_channelLock || g_rfChGroupActive ||
-				g_rfChHandoffState != RF_CH_IDLE);
 		if (!live)
 			++transport::stats().urgent;
 		startAsyncPoll();
 		return;
 	}
-	if (live && !g_rfChGroupActive && c.opcode == 0xe3)
+	if (live && !engine.hunt.active() && !g_rfChGroupActive &&
+	    c.opcode == 0xe3)
 		adaptive::engine().result(k, c.channel, updated || accepted,
 					  c.stage == ExchangeStage::Retry,
-					  alternate, millis());
+					  alternate, millis(), c.firstBackup);
 	if (got)
 		++g_chF1[0];
 	c.recovery = pollEngineFinish(k, g_stF1[k] != before);
@@ -249,7 +315,8 @@ void rfAsyncService()
 	// 4 ms schedule and leave room for retries while reacquiring.
 	if (c.recovery)
 		g_lastSessBeacon = millis() - 25u;
-	if (live && (updated || !path.priority()) &&
+	if (!c.combined && !c.reconciling && live &&
+	    (updated || !path.priority()) &&
 	    pollEngineRoom(peers ? 2750u : 1050u)) {
 		rfConnQueueHapticRelay();
 		uint8_t payload[RELAY_FRAME_SIZE];
@@ -267,10 +334,11 @@ void rfAsyncService()
 	}
 	// Announce the entire map even when the primary is unchanged. Leave
 	// room for the normal E3 cadence and never displace a pending relay.
-	if (solo && !peers && c.stage == ExchangeStage::Poll &&
-	    (updated || accepted) && live && !g_channelLock &&
-	    !g_rfChGroupActive && g_rfChHandoffState == RF_CH_IDLE &&
-	    timeline.due(millis()) && pollEngineRoom(1700u)) {
+	if (!engine.hunt.active() && solo && !peers &&
+	    c.stage == ExchangeStage::Poll && (updated || accepted) && live &&
+	    !g_channelLock && !g_rfChGroupActive &&
+	    g_rfChHandoffState == RF_CH_IDLE && timeline.due(millis()) &&
+	    pollEngineRoom(1700u)) {
 		uint8_t map[] = { 0xe4, c.channel, 2, 80 };
 		c.stage = ExchangeStage::Map;
 		c.opcode = 0xe4;
@@ -382,7 +450,8 @@ static void rfConnStep()
 		probe = 0;
 		peers = (saved & live) & ~(1u << k);
 		// Probe a silent bond only after a healthy primary got its turn.
-		if (live && (saved & ~live) && nowMs - probedAt >= 160u &&
+		if (!adaptive::engine().hunt.active() && live &&
+		    (saved & ~live) && nowMs - probedAt >= 160u &&
 		    transport::scheduler().link[k].state ==
 			    transport::State::Healthy &&
 		    !g_rfChGroupActive) {

@@ -32,7 +32,8 @@ static void channelTask()
 				 (uint32_t)now);
 		g_statsCh = g_sessCh;
 	}
-	const bool canAct = !g_channelLock && idle && !g_channelPolicyPending &&
+	const bool canAct = !adaptive::engine().hunt.active() &&
+			    !g_channelLock && idle && !g_channelPolicyPending &&
 			    g_qos && g_channelPolicyFeeding &&
 			    !rfJournalBuilderActive() &&
 			    !g_ambientSurveyManual && !g_ambientSurveyRunning;
