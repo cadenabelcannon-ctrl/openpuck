@@ -1,3 +1,4 @@
+#include "adaptive_map.h"
 #pragma once
 
 #define RF_HOP_ACT_DIGITAL 0x01u
@@ -632,7 +633,8 @@ static void rfChannelGroupHandoffTask(unsigned long now)
 
 static void rfChannelHandoffTask()
 {
-	if (!g_rfChGroupActive)
+	if (adaptive::engine().move.phase != adaptive::Move::Idle ||
+	    !g_rfChGroupActive)
 		return;
 	rfChannelGroupHandoffTask(millis());
 }

@@ -1,3 +1,4 @@
+#include "adaptive_map.h"
 #pragma once
 
 // Throttle: bonded slots that haven't replied in SLOT_COLD_MS are polled at most every SLOT_COLD_RETRY_MS
@@ -128,6 +129,8 @@ void rfAsyncService()
 			(!rfrx[0] || (rfrx[0] <= 96 &&
 				      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
 		timeline.response(match);
+		if (match)
+			timeline.lastRxUs = r.receivedUs;
 		// An ACK payload can also carry input. Keep button edges without
 		// counting a setup reply as a second E3 poll.
 		if (match && rfrx[0]) {
@@ -164,9 +167,13 @@ void rfAsyncService()
 			      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3);
 	const bool alternate = c.stage == ExchangeStage::Retry &&
 			       c.sampleArm > 1;
+	if (c.stage == ExchangeStage::Poll || c.stage == ExchangeStage::Peer)
+		timeline.primary(c.channel, r.launchUs, updated);
 	if (c.stage == ExchangeStage::Retry && c.sampleArm)
-		transport::stats().slot[k].sample[c.sampleArm - 1].record(
-			accepted, updated);
+		timeline.retryResult(c.sampleArm, c.channel, r.launchUs,
+				     accepted, updated);
+	if (updated || accepted)
+		timeline.lastRxUs = r.receivedUs;
 	auto &path = transport::scheduler().link[k];
 	if (!relay || updated || accepted) {
 		transport::stats().slot[k].attempt(
@@ -215,19 +222,26 @@ void rfAsyncService()
 			c.retryOffset = offset;
 	}
 	const bool solo = c.stage == ExchangeStage::Poll && !probe;
-	if (!peers &&
+	if (!adaptive::engine().move.sending() && !peers &&
 	    c.retry(got, retryable, pollEngineRoom(1650u + c.retryOffset))) {
 		c.sampleArm = transport::stats().slot[k].choose(
-			c.channel, (uint32_t)(millis() - g_connReplyMs[k]),
-			!solo || !timeline.ready ||
-				timeline.home != c.channel || g_channelLock ||
-				g_rfChGroupActive ||
+			c.channel,
+			pollAsyncClock() + PollPlan::guard + c.retryOffset,
+			!solo ||
+				(uint32_t)(millis() - g_connReplyMs[k]) >=
+					500u ||
+				!timeline.ready || timeline.home != c.channel ||
+				g_channelLock || g_rfChGroupActive ||
 				g_rfChHandoffState != RF_CH_IDLE);
 		if (!live)
 			++transport::stats().urgent;
 		startAsyncPoll();
 		return;
 	}
+	if (live && !g_rfChGroupActive && c.opcode == 0xe3)
+		adaptive::engine().result(k, c.channel, updated || accepted,
+					  c.stage == ExchangeStage::Retry,
+					  alternate, millis());
 	if (got)
 		++g_chF1[0];
 	c.recovery = pollEngineFinish(k, g_stF1[k] != before);

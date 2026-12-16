@@ -158,27 +158,32 @@ static void testPolicy6()
 	for (unsigned i = 1; i <= 10; i++)
 		frame(123000 + i * 150000, false, false, true, true);
 	uint8_t out[recordSize + 2] = {};
-	assert(!a.choose(52, 11, false) && !a.choose(52, 1000, false) &&
-	       !a.choose(52, 12, true));
-	assert(a.choose(52, 12, false) == 2 && a.choose(52, 16, false) == 2 &&
-	       a.choose(52, 36, false) == 1 && a.choose(80, 24, false) == 1);
-	// Independent controller model with tick rounding and uncertain
-	// last-packet time. Verify both early listening windows.
+	a.lastRxUs = 0xffff0000u;
+	auto armAt = [&](uint32_t us) {
+		return a.choose(52, a.lastRxUs + us, false);
+	};
+	assert(!armAt(11999) && !armAt(500000) &&
+	       !a.choose(52, a.lastRxUs + 12000, true));
+	assert(armAt(12000) == 2 && armAt(25000) == 3 && armAt(37000) == 1);
 	for (int skew = -1000; skew <= 1000; skew += 100) {
-		bool heard2 = false, heard80 = false;
-		for (int ms = 12; ms <= 44; ms += 4) {
-			int ticks =
-				(ms * 1000 + 1600 + skew) * 32768LL / 1000000;
-			int listen = ticks < 328  ? 52 :
-				     ticks < 754  ? 2 :
-				     ticks < 1180 ? 80 :
-						    52;
-			int arm = a.choose(52, ms, false);
-			heard2 |= arm == 2 && listen == 2;
-			heard80 |= arm == 3 && listen == 80;
+		unsigned counts[3] = {};
+		for (unsigned us = 12000; us < 500000; us += 4000) {
+			unsigned tick = (us + skew) * 32768ULL / 1000000;
+			unsigned listen = ((tick - 328) / 426) % 3;
+			unsigned arm = armAt(us);
+			if (arm != 1)
+				assert(arm == 2 + listen);
+			++counts[arm - 1];
 		}
-		assert(heard2 && heard80);
+		for (auto n : counts)
+			assert(n > 25);
 	}
+	a.retryResult(2, 52, a.lastRxUs + 53000, true, true);
+	a.primary(52, a.lastRxUs + 56000, true);
+	a.retryResult(3, 52, a.lastRxUs + 68000, true, true);
+	a.primary(52, a.lastRxUs + 79000, true);
+	assert(a.follow[1].next == 1 && a.follow[1].fresh == 1 &&
+	       a.follow[2].next == 0);
 	a.connected(52, true);
 	for (unsigned i = 0; i < 3; i++) {
 		assert(a.due(i * 40));
@@ -194,11 +199,11 @@ static void testPolicy6()
 	assert(!a.due(170));
 	a.connected(74, true);
 	assert(a.due(170) && !a.ready);
-	a.sample[1].record(true, true);
+
 	t.save(out + 1, 0, 3, 2);
 	assert(!out[0] && !out[recordSize + 1] && out[1] == 1 && out[3] == 42 &&
-	       out[6] == 11 && out[46] == 4 && out[47] == 22 && out[54] == 1 &&
-	       out[56] == 1 && out[58] == 1 && out[70] == 2 && out[214] == 2 &&
-	       out[238] == 3);
+	       out[6] == 11 && out[46] == 5 && out[47] == 46 && out[54] == 1 &&
+	       out[56] == 1 && out[58] == 1 && out[78] == 1 && out[84] == 1 &&
+	       out[94] == 6 && out[118] == 2 && out[214] == 2 && out[238] == 3);
 	puts("Link6 all bond masks, deadline priority, recovery, channel gates, freeze timeline and timer wrap passed");
 }

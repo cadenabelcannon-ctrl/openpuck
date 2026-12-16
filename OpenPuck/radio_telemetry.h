@@ -28,7 +28,12 @@ struct RetrySample {
 		fresh += updated;
 	}
 };
+struct Migration {
+	uint32_t backup = 0, burst = 0, commands = 0;
+	uint16_t ack = 0, verified = 0, reversed = 0, restored = 0, aborted = 0;
+};
 struct Timeline {
+	Migration moves;
 	RetrySample sample[3];
 	uint16_t maps = 0, confirmed = 0;
 	uint8_t home = 0, tries = 0;
@@ -62,32 +67,54 @@ struct Timeline {
 				++confirmed;
 		}
 	}
-	uint32_t turn = 0;
-	// Late retries retain home controls. Never count a home
-	// frequency as a second observation on a rescue frequency.
-	uint8_t choose(uint8_t home, uint32_t age, bool blocked)
+	struct Follow {
+		uint16_t late = 0, rescued = 0, next = 0, fresh = 0;
+	};
+	Follow follow[3];
+	uint8_t pending = 0, pendingHome = 0;
+	uint32_t lastRxUs = 0, retryUs = 0;
+	void primary(uint8_t ch, uint32_t launch, bool fresh)
 	{
-		if (blocked || age < 12 || age >= 1000)
-			return 0;
-		// The first two listens follow roughly 10 ms of silence and
-		// last about 13 ms each. Leave margin for the retry launch.
-		// Later the clocks can drift, so sample both independently.
-		if (age < 21)
-			return home == 2 ? 1 : 2;
-		if (age < 24)
-			return 1;
-		if (age < 34)
-			return home == 80 ? 1 : 3;
-		if (age < 49)
-			return 1;
-		switch (turn++ & 3u) {
-		case 1:
-			return home == 2 ? 1 : 2;
-		case 3:
-			return home == 80 ? 1 : 3;
-		default:
-			return 1;
+		if (pending && pendingHome == ch && launch - retryUs <= 8000u) {
+			auto &row = follow[pending - 1];
+			if (row.next < 65535) {
+				++row.next;
+				row.fresh += fresh;
+			}
 		}
+		pending = 0;
+	}
+	void retryResult(uint8_t arm, uint8_t ch, uint32_t launch, bool ok,
+			 bool fresh)
+	{
+		sample[arm - 1].record(ok, fresh);
+		auto &row = follow[arm - 1];
+		if (launch - lastRxUs >= 49000u && row.late < 65535) {
+			++row.late;
+			row.rescued += fresh;
+		}
+		if (fresh) {
+			pending = arm;
+			pendingHome = ch;
+			retryUs = launch;
+		}
+	}
+	// Nominal queue waits only. Retunes and unobserved packets can
+	// shift phase. Keep primary polls and the edges on home.
+	uint8_t choose(uint8_t ch, uint32_t launch, bool blocked) const
+	{
+		const uint32_t age = launch - lastRxUs;
+		if (blocked || age < 12000 || age >= 500000)
+			return 0;
+		// 328 + n * 426 ticks at 32768 Hz. Reduce the ratio
+		// before scaling to keep the intermediate within 32 bits.
+		const uint32_t ticks = age * 512u / 15625u;
+		const unsigned phase = (ticks - 328u) % (3u * 426u);
+		if (phase >= 33 && phase < 393 && ch != 2)
+			return 2;
+		if (phase >= 459 && phase < 819 && ch != 80)
+			return 3;
+		return 1;
 	}
 	Gap current, history[8];
 	uint32_t last = 0, wall = 0, previous = 0, count = 0, longLoss = 0;
@@ -224,11 +251,11 @@ struct Stats {
 		u16(s.quantile(990));
 		u16(s.quantile(999));
 		u16(s.samples > 65535 ? 65535 : s.samples);
-		// Share the oldest timeline entry's space with the probe results.
-		static_assert(45 + 7 * 24 + 24 + 3 <= recordSize,
+		// Keep five detailed freezes plus retry and migration evidence.
+		static_assert(45 + 5 * 24 + 48 + 24 + 3 <= recordSize,
 			      "retry samples");
-		*p++ = 4;
-		*p++ = 22;
+		*p++ = 5;
+		*p++ = 46;
 		for (auto &row : s.sample) {
 			u16(row.attempts);
 			u16(row.valid);
@@ -236,7 +263,24 @@ struct Stats {
 		}
 		u16(s.maps);
 		u16(s.confirmed);
-		for (unsigned i = 0; i < 7 && i < s.count; i++) {
+		for (auto &row : s.follow) {
+			u16(row.late);
+			u16(row.rescued);
+			u16(row.next);
+			u16(row.fresh);
+		}
+		*p++ = 6;
+		*p++ = 22;
+		auto &m = s.moves;
+		u32(m.backup);
+		u32(m.burst);
+		u32(m.commands);
+		u16(m.ack);
+		u16(m.verified);
+		u16(m.reversed);
+		u16(m.restored);
+		u16(m.aborted);
+		for (unsigned i = 0; i < 5 && i < s.count; i++) {
 			const auto &g = s.history[(s.count - 1 - i) % 8];
 			*p++ = 2;
 			*p++ = 22;

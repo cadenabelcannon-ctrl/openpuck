@@ -183,7 +183,9 @@ static void testSwitchSession()
 				assert(tuned == 52);
 			if (tuned != 52) {
 				assert(transport::stats().slot[g_curSlot].ready);
-				if (n > 1100 && n < 1249)
+				if (n >= 1000 && n < 1249)
+					assert(n < 1124);
+				if (n > 1100 && n < 1124)
 					late = true;
 				assert(attempts == 2 &&
 				       (tuned == 2 || tuned == 80));

@@ -1,3 +1,4 @@
+#include "adaptive_map.h"
 #pragma once
 
 static uint32_t policyLastScan;
@@ -56,7 +57,7 @@ static uint8_t policyEnergy(uint8_t ch)
 	while (!NRF_RADIO->EVENTS_READY && within(120u)) {
 	}
 	uint8_t peak = 0;
-	for (unsigned n = 0; n < 4 && NRF_RADIO->EVENTS_READY && within(170u);
+	for (unsigned n = 0; n < 10 && NRF_RADIO->EVENTS_READY && within(170u);
 	     n++) {
 		NRF_RADIO->EVENTS_RSSIEND = 0;
 		NRF_RADIO->TASKS_RSSISTART = 1;
@@ -129,24 +130,26 @@ static void startupStep(bool idle)
 		return;
 	}
 	if ((policy.flags & spectrum::Startup) &&
-	    sweepIndex < 8 * spectrum::bands && now - sweepStart < 1900u &&
+	    sweepIndex < 3 * adaptive::bands && now - sweepStart < 1900u &&
 	    policyScanFaults < 3) {
 		if (now - sweepLast < 13u)
 			return;
 		sweepLast = now;
-		unsigned i = (sweepIndex + 3 * (sweepIndex / spectrum::bands)) %
-			     spectrum::bands;
-		uint8_t db = policyEnergy(spectrum::pool[i]);
+		uint8_t ch = 4 + 2 * (sweepIndex % adaptive::bands);
+		int i = spectrum::index(ch);
+		uint8_t db = policyEnergy(ch);
 		if (db) {
 			policyScanFaults = 0;
-			policy.air[i].add(db, now);
+			adaptive::engine().sample(ch, db);
+			if (i >= 0)
+				policy.air[i].add(db, now);
 			++policy.scans;
 		} else {
 			++policyScanFaults;
 			++policy.skips;
 			sweepOk = false;
 		}
-		if ((++sweepIndex % spectrum::bands) == 0) {
+		if ((++sweepIndex % adaptive::bands) == 0) {
 			if (sweepOk)
 				++policy.bootSweeps;
 			sweepOk = true;
@@ -164,9 +167,8 @@ static void startupStep(bool idle)
 		     85))
 		pick = policy.remembered;
 	if ((policy.flags & spectrum::Moves) && g_qos &&
-	    policy.bootSweeps >= 5) {
-		const uint8_t better =
-			policy.candidate(pick, millis(), avoid, good);
+	    policy.bootSweeps >= 1) {
+		const uint8_t better = adaptive::engine().pick(0);
 		if (better)
 			pick = better;
 	}
@@ -176,15 +178,18 @@ static void startupStep(bool idle)
 	policy.resetWindow(g_sessCh, millis());
 }
 
-static void finishSurvey(unsigned i, uint8_t db, uint32_t now)
+static void finishSurvey(unsigned ch, uint8_t db, uint32_t now)
 {
+	int i = spectrum::index(ch);
 	if (!db || db > 127u) {
 		policyScanFaults++;
 		policy.skips++;
 		return;
 	}
 	policyScanFaults = 0;
-	policy.air[i].add(db, now);
+	adaptive::engine().sample(ch, db);
+	if (i >= 0)
+		policy.air[i].add(db, now);
 	policy.scans++;
 }
 
@@ -199,15 +204,16 @@ static void policyBackground()
 	    g_ambientSurveyManual)
 		return;
 	const uint32_t now = millis();
-	if (now - policyLastScan < 71u || now - policy.lastFresh > 1u ||
+	if (now - policyLastScan < 4u || now - policy.lastFresh > 1u ||
 	    !pollEngineRoom(2500u))
 		return;
 	policyLastScan = now;
 	// Visit each recovery channel once per sweep.
 	const uint8_t i = policyCursor;
-	policyCursor = (i + 1) % spectrum::bands;
-	if (!armSurvey(spectrum::pool[i]))
-		finishSurvey(i, 0, now);
+	policyCursor = (i + 1) % adaptive::bands;
+	uint8_t ch = 4 + 2 * i;
+	if (!armSurvey(ch))
+		finishSurvey(ch, 0, now);
 }
 
 static uint8_t policyTarget(uint32_t now)

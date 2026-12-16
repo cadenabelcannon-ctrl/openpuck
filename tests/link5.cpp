@@ -122,7 +122,7 @@ static bool armSurvey(uint8_t);
 #include "scanner.inc"
 static bool armSurvey(uint8_t ch)
 {
-	finishSurvey(index(ch), policyEnergy(ch), ms);
+	finishSurvey(ch, policyEnergy(ch), ms);
 	return true;
 }
 static void scanTests()
@@ -150,44 +150,44 @@ static void scanTests()
 	wedge = noReady = false;
 	assert(radio.STATE == 0 && radio.FREQUENCY == 80 && radio.SHORTS == 0);
 	policyStartup();
-	for (int sample = 0; sample < 114; sample++) {
+	for (int sample = 0; sample < 120; sample++) {
 		startupStep(true);
 		ms += 13;
 	}
-	assert(policyStarted && policy.bootSweeps == 8 && policy.scans == 112 &&
+	assert(policyStarted && policy.bootSweeps == 3 && policy.scans == 117 &&
 	       g_sessCh == 52);
 	ms = 4000;
 	policy.observe(0, 52, ms, true, false);
 	space = false;
 	policyBackground();
-	assert(policy.scans == 112);
+	assert(policy.scans == 117);
 	space = true;
 	g_rfChGroupActive = true;
 	policyBackground();
-	assert(policy.scans == 112);
+	assert(policy.scans == 117);
 	g_rfChGroupActive = false;
 	policyBackground();
-	assert(policy.scans == 113);
+	assert(policy.scans == 118);
 	ms += 100;
 	policyBackground();
-	assert(policy.scans == 113);
+	assert(policy.scans == 118);
 	assert(!policyTarget(ms));
 	uint8_t out[reportSize];
 	link5Report(out);
-	assert(out[0] == 1 && out[1] == 63 && out[2] == 52 && out[4] == 8 &&
-	       out[16] == 113);
+	assert(out[0] == 1 && out[1] == 63 && out[2] == 52 && out[4] == 3 &&
+	       out[16] == 118);
 	for (int j = 0; j < 64; j++) {
 		policy = Control();
 		setting = j & 31;
 		hops = j >> 5;
 		g_sessCh = 80;
 		policyStartup();
-		for (int sample = 0; sample < 114; sample++) {
+		for (int sample = 0; sample < 120; sample++) {
 			startupStep(true);
 			ms += 13;
 		}
 		assert(policy.flags == j &&
-		       policy.scans == ((j & Startup) ? 112u : 0u));
+		       policy.scans == ((j & Startup) ? 117u : 0u));
 		assert(g_sessCh == (((j & Startup) && (j & Moves)) ? 52 : 80));
 	}
 	policy = Control();
@@ -197,7 +197,7 @@ static void scanTests()
 	g_lastSession[0] = 7;
 	g_lastSession[LS_V6_LEN + 3] = 42;
 	policyStartup();
-	for (int sample = 0; sample < 114; sample++) {
+	for (int sample = 0; sample < 120; sample++) {
 		startupStep(true);
 		ms += 13;
 	}
@@ -206,7 +206,7 @@ static void scanTests()
 	setting = 0;
 	g_sessCh = 80;
 	policyStartup();
-	for (int sample = 0; sample < 114; sample++) {
+	for (int sample = 0; sample < 120; sample++) {
 		startupStep(true);
 		ms += 13;
 	}
@@ -215,7 +215,7 @@ static void scanTests()
 	setting = Startup | Background;
 	noReady = true;
 	policyStartup();
-	for (int sample = 0; sample < 114; sample++) {
+	for (int sample = 0; sample < 120; sample++) {
 		startupStep(true);
 		ms += 13;
 	}
@@ -294,11 +294,89 @@ static void retryTests()
 	printf("Synthetic retry timing test: %u of 1000 favorable offsets, then tracked a new optimum\n",
 	       successes);
 }
+#include "radio_telemetry.h"
+static uint32_t g_rfHopInputReportSeq[4], g_lastSessBeacon, g_lastChannelHopMs,
+	g_qosLastHopMs;
+static uint8_t g_recoveryTargetChannel, g_statsCh, g_channelPolicyPending,
+	liveMask = 1;
+static const int LS_CAUSE_HITCH = 1;
+static uint8_t rfChannelLiveMask(uint32_t)
+{
+	return liveMask;
+}
+static int rfChannelMaskSlot(uint8_t)
+{
+	return 0;
+}
+static void rfChannelHistorySyncResidence()
+{
+}
+static void rfLinkQualityResetWindow(uint8_t)
+{
+}
+static void rfChannelRecoverySyncResidence()
+{
+}
+static void rfChannelGroupAbort()
+{
+	g_rfChGroupActive = false;
+}
+static bool rfChannelGroupBegin(uint8_t, uint8_t, uint8_t, uint32_t, bool)
+{
+	return g_rfChGroupActive = true;
+}
+static void linkStatsHandoff(uint8_t)
+{
+}
+static void linkStatsLogMove(uint8_t, uint8_t, int, bool, uint32_t)
+{
+}
+#include "rf_scored_move.h"
+
+static void migrationTest()
+{
+	auto &e = adaptive::engine();
+	e = adaptive::Engine();
+	policy = Control();
+	policy.flags = Moves;
+	g_sessCh = 74;
+	e.sample(74, 85);
+	e.sample(8, 98);
+	e.sample(16, 92);
+	e.result(0, 74, true, true, true, 100);
+	g_channelLock = 74;
+	assert(!scoredStart(100));
+	g_channelLock = 0;
+	liveMask = 3;
+	assert(!scoredStart(100));
+	liveMask = 1;
+	owned = true;
+	assert(!scoredStart(100));
+	owned = false;
+	assert(scoredStart(100) && g_rfChGroupActive);
+	scoredProgress(104, true);
+	assert(g_sessCh == 8 && !policy.moved);
+	++g_rfHopInputReportSeq[0];
+	scoredProgress(108);
+	assert(policy.moved == 1 && !g_rfChGroupActive && g_sessCh == 8);
+	for (unsigned i = 0; i < 3; i++)
+		e.result(0, 8, true, true, false, 6000 + i * 4);
+	assert(scoredStart(6008));
+	scoredProgress(6012, true);
+	scoredProgress(6112);
+	assert(e.move.phase == adaptive::Move::Reverse);
+	scoredProgress(6116, true);
+	auto &m = transport::stats().slot[0].moves;
+	assert(m.backup == 1 && m.burst == 1 && m.ack == 2 && m.verified == 1 &&
+	       m.reversed == 1 && m.restored == 1);
+	assert(g_sessCh == 8 && !g_rfChGroupActive && policy.failures == 1);
+}
 int main()
 {
 	scanTests();
 	policyTest(0);
 	policyTest(0xfffff000u);
 	retryTests();
+	migrationTest();
 	puts("Link5 measurements, stale-data rejection, trial, return, memory and clock wrap passed");
 }

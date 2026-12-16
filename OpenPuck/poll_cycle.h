@@ -13,7 +13,8 @@ enum class ExchangeStage : uint8_t {
 	Beacon,
 	Discovery,
 	Handoff,
-	Survey
+	Survey,
+	Move
 };
 
 // Rotate the first deadline so one missing peer cannot starve another.

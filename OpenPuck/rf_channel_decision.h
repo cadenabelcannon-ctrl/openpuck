@@ -3,6 +3,8 @@
 static void channelTask()
 {
 	const unsigned long now = millis();
+	if (scoredStart(now))
+		return;
 	if ((uint32_t)(now - g_channelPolicyLastTickMs) < 100u)
 		return;
 	g_channelPolicyLastTickMs = now;
@@ -35,7 +37,16 @@ static void channelTask()
 			    !rfJournalBuilderActive() &&
 			    !g_ambientSurveyManual && !g_ambientSurveyRunning;
 	const bool smart = strictSwitchPolling();
-	uint8_t t = smart && canAct ? policyTarget(now) : 0;
+	uint8_t mask = rfChannelLiveMask(now);
+	bool group = mask & (mask - 1);
+	uint8_t t = smart && canAct &&
+				    (group || policy.trial ||
+				     !(policy.flags & spectrum::Moves) ||
+				     !(policy.flags & (spectrum::Startup |
+						       spectrum::Background)) ||
+				     !adaptive::primary(g_sessCh)) ?
+			    policyTarget(now) :
+			    0;
 	if (t && canAct && t != g_sessCh) {
 		const uint8_t from = g_sessCh;
 		rfHopTo(t);

@@ -295,8 +295,9 @@ struct Control {
 		lastRequest = now;
 		origin = lastFrom = current;
 		wanted = lastTo = dest;
-		oldDb = air[index(current)].floorDb(now);
-		newDb = air[index(dest)].floorDb(now);
+		oldDb = index(current) >= 0 ? air[index(current)].floorDb(now) :
+					      0;
+		newDb = index(dest) >= 0 ? air[index(dest)].floorDb(now) : 0;
 	}
 	void settle(uint8_t actual, uint32_t now)
 	{
@@ -318,7 +319,8 @@ struct Control {
 		} else {
 			failures++;
 			trial = false;
-			air[index(wanted)].ban(now);
+			if (index(wanted) >= 0)
+				air[index(wanted)].ban(now);
 		}
 		wanted = 0;
 		returnDue = false;
