@@ -85,12 +85,22 @@ static void closeAsync(bool fault = false)
 	afterAsync = true;
 }
 
+static uint8_t attemptChannel(const PollCycle &c)
+{
+	if (c.stage != ExchangeStage::Retry)
+		return c.channel;
+	return c.sampleArm == 2 ? 2 : c.sampleArm == 3 ? 80 : c.channel;
+}
 static void startAsyncPoll()
 {
+	// Only the radio transaction retunes. Keep the logical poll,
+	// session address, packet ID and subsequent relay on the home link.
+	PollCycle tx = exchange;
+	tx.channel = attemptChannel(tx);
 	radioBeat(exchange.stage == ExchangeStage::Poll ? 1 : 6, exchange.slot,
-		  exchange.channel, false);
+		  tx.channel, false);
 	static const uint8_t e3 = 0xe3;
-	if (!pollAsyncArm(exchange, &e3, 1)) {
+	if (!pollAsyncArm(tx, &e3, 1)) {
 		link3Fault(exchange.slot);
 		closeAsync(true);
 	}
@@ -123,13 +133,18 @@ void rfAsyncService()
 
 	const uint32_t seq = g_rfHopInputReportSeq[k];
 	const uint32_t before = g_stF1[k];
-	const uint8_t got = rfDecodeReply(k, c.channel, c.opcode,
+	const uint8_t got = rfDecodeReply(k, attemptChannel(c), c.opcode,
 					  r.reply != POLL_MISS,
 					  r.reply == POLL_RECEIVED);
 	const bool updated = g_rfHopInputReportSeq[k] != seq;
 	const bool accepted = r.reply == POLL_RECEIVED && rfrx[0] &&
 			      rfrx[0] <= 96 &&
 			      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3);
+	const bool alternate = c.stage == ExchangeStage::Retry &&
+			       c.sampleArm > 1;
+	if (c.stage == ExchangeStage::Retry && c.sampleArm)
+		transport::stats().slot[k].sample[c.sampleArm - 1].record(
+			accepted, updated);
 	auto &path = transport::scheduler().link[k];
 	if (!relay || updated || accepted) {
 		transport::stats().slot[k].attempt(
@@ -140,13 +155,13 @@ void rfAsyncService()
 		path.observe(millis(), updated, accepted,
 			     c.stage == ExchangeStage::Retry);
 	}
-	radioBeat(2, k, c.channel, updated);
-	if (!relay)
+	radioBeat(2, k, attemptChannel(c), updated);
+	if (!relay && !alternate)
 		observeRadio(k, c.channel, updated,
 			     c.stage == ExchangeStage::Retry, millis());
 	if (updated)
 		switchProCapture(k, r.receivedUs);
-	if (c.opcode == 0xe3)
+	if (!alternate && c.opcode == 0xe3)
 		rfLinkQualityNotePoll(k, got != 0);
 	if (relay) {
 		closeAsync();
@@ -157,7 +172,7 @@ void rfAsyncService()
 	link4Attempt(k, c.channel, r.reply == POLL_MISS,
 		     r.reply == POLL_BAD_CRC, c.stage == ExchangeStage::Retry,
 		     g_rfHopInputReportSeq[k] != seq, millis());
-	if (c.stage == ExchangeStage::Retry)
+	if (c.stage == ExchangeStage::Retry && !alternate)
 		policy.retry.observe(c.retryOffset / 160u,
 				     g_rfHopInputReportSeq[k] != seq);
 	const bool extra = !g_slotPoweredOff[k] && path.extraRetry(millis());
@@ -172,8 +187,13 @@ void rfAsyncService()
 		if (pollEngineRoom(1650u + offset))
 			c.retryOffset = offset;
 	}
+	const bool solo = c.stage == ExchangeStage::Poll && !probe;
 	if (!peers &&
 	    c.retry(got, retryable, pollEngineRoom(1650u + c.retryOffset))) {
+		c.sampleArm = transport::stats().slot[k].choose(
+			c.channel, (uint32_t)(millis() - g_connReplyMs[k]),
+			!solo || !live || g_channelLock || g_rfChGroupActive ||
+				g_rfChHandoffState != RF_CH_IDLE);
 		if (!live)
 			++transport::stats().urgent;
 		startAsyncPoll();

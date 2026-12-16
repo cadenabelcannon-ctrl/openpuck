@@ -5,6 +5,7 @@ static const int RADIO_MODE_MODE_Ble_2Mbit = 4, RELAY_FRAME_SIZE = 48;
 static int g_usbMode = MODE_SW_PRO, g_curSlot = -1;
 static bool g_slotPoweredOff[4], g_e7announce, g_pollGet, g_rfHost = true;
 static bool g_rfChGroupActive;
+static uint8_t g_channelLock, g_rfChHandoffState;
 static uint8_t g_sessCh = 52, g_connSt, g_connStep, g_e7b, g_getParam,
 	       g_pollPid[4];
 static uint32_t g_stF1[4], g_stRelay[4], g_connReplyMs[4], g_stPoll[4],
@@ -106,6 +107,7 @@ static void testSwitchSession()
 	g_slot[0].used = g_slot[1].used = g_slot[2].used = true;
 	rfConnStep();
 	uint32_t target = us + 24;
+	unsigned answers[2] = {};
 	for (int n = 0; n < 5000; n++) {
 		// Start on controller 3. Inject three short fades, then a
 		// two-second loss. Only controller 1 answers after the loss.
@@ -152,6 +154,18 @@ static void testSwitchSession()
 			event(timer.EVENTS_COMPARE[0]);
 			at(us + 92);
 			end();
+			assert(exchange.channel == 52 && g_sessCh == 52);
+			if (attempts == 1)
+				assert(tuned == 52);
+			if (tuned != 52) {
+				assert(attempts == 2 &&
+				       (tuned == 2 || tuned == 80));
+				if (n >= 200 && n < 350 && n % 50 >= 8 &&
+				    !answers[tuned == 80]) {
+					answers[tuned == 80]++;
+					good = true;
+				}
+			}
 			if (good &&
 			    !(n >= 1800 && n % 8 == 0 && attempts == 1)) {
 				at(us + 290);
@@ -170,6 +184,12 @@ static void testSwitchSession()
 		clean();
 		target += 4000;
 	}
+	auto &samples = transport::stats().slot[2].sample;
+	assert(answers[0] && answers[1] && samples[1].fresh == 1 &&
+	       samples[2].fresh == 1);
+	assert(samples[0].attempts && samples[1].attempts > 1 &&
+	       samples[2].attempts > 1);
+	puts("Fresh replies on both alternate frequencies and home restoration passed");
 	unsigned rescued = 0;
 	for (auto hits : policy.retry.wins)
 		rescued += hits;

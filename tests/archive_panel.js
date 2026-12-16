@@ -38,5 +38,14 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.match((await api.readLinkStats(saved)).saved.trace,/Raytac · Channel lock · Ch 80 · unverified/);
  saved[601]=0;
  assert.match((await api.readLinkStats(saved)).saved.trace,/Channel lock · Auto/);
+ saved.fill(0,407);
+ saved.set([4,18,9,0,2,0,1,0,3,0,1,0,1,0,4,0,0,0,0,0],407);
+ for(let i=0;i<7;i++)saved.set([2,22],427+24*i);
+ saved.set([3,1,0],595);
+ const trace=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(trace,/Home · 9 \/ 2 \/ 1/);
+ assert.match(trace,/Ch 2 · 3 \/ 1 \/ 1/);
+ assert.match(trace,/Ch 80 · 4 \/ 0 \/ 0/);
+ assert.match(trace,/Channel lock · Auto/);
  console.log('Archived session and radio clone round trip passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

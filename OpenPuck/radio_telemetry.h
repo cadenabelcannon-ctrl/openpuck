@@ -17,7 +17,35 @@ struct Gap {
 		 longest = 0;
 	uint8_t channel = 0, flags = 0;
 };
+struct RetrySample {
+	uint16_t attempts = 0, valid = 0, fresh = 0;
+	void record(bool ok, bool updated)
+	{
+		if (attempts == 65535)
+			return;
+		++attempts;
+		valid += ok || updated;
+		fresh += updated;
+	}
+};
 struct Timeline {
+	RetrySample sample[3];
+	uint32_t turn = 0;
+	// Half the eligible retries remain controls. Never count a home
+	// frequency as a second observation on a rescue frequency.
+	uint8_t choose(uint8_t home, uint32_t age, bool blocked)
+	{
+		if (blocked || age < 12 || age >= 300)
+			return 0;
+		switch (turn++ & 3u) {
+		case 1:
+			return home == 2 ? 1 : 2;
+		case 3:
+			return home == 80 ? 1 : 3;
+		default:
+			return 1;
+		}
+	}
 	Gap current, history[8];
 	uint32_t last = 0, wall = 0, previous = 0, count = 0, longLoss = 0;
 	uint32_t ages[65] = {}, samples = 0;
@@ -153,7 +181,17 @@ struct Stats {
 		u16(s.quantile(990));
 		u16(s.quantile(999));
 		u16(s.samples > 65535 ? 65535 : s.samples);
-		for (unsigned i = 0; i < 8 && i < s.count; i++) {
+		// Share the oldest timeline entry's space with the probe results.
+		static_assert(45 + 7 * 24 + 20 + 3 <= recordSize,
+			      "retry samples");
+		*p++ = 4;
+		*p++ = 18;
+		for (auto &row : s.sample) {
+			u16(row.attempts);
+			u16(row.valid);
+			u16(row.fresh);
+		}
+		for (unsigned i = 0; i < 7 && i < s.count; i++) {
 			const auto &g = s.history[(s.count - 1 - i) % 8];
 			*p++ = 2;
 			*p++ = 22;
@@ -169,8 +207,7 @@ struct Stats {
 			*p++ = g.channel;
 			*p++ = g.flags;
 		}
-		// The last three bytes still fit with all eight gap records.
-		static_assert(45 + 8 * 24 + 3 <= recordSize, "channel TLV");
+
 		*p++ = 3;
 		*p++ = 1;
 		*p = lock |

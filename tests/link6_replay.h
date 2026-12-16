@@ -158,8 +158,15 @@ static void testPolicy6()
 	for (unsigned i = 1; i <= 10; i++)
 		frame(123000 + i * 150000, false, false, true, true);
 	uint8_t out[recordSize + 2] = {};
+	assert(!a.choose(52, 11, false) && !a.choose(52, 300, false) &&
+	       !a.choose(52, 12, true));
+	assert(a.choose(52, 12, false) == 1 && a.choose(52, 16, false) == 2 &&
+	       a.choose(52, 20, false) == 1 && a.choose(80, 24, false) == 1);
+	a.sample[1].record(true, true);
 	t.save(out + 1, 0, 3, 2);
 	assert(!out[0] && !out[recordSize + 1] && out[1] == 1 && out[3] == 42 &&
-	       out[6] == 11 && out[46] == 2 && out[214] == 2);
+	       out[6] == 11 && out[46] == 4 && out[47] == 18 && out[54] == 1 &&
+	       out[56] == 1 && out[58] == 1 && out[66] == 2 && out[210] == 2 &&
+	       out[234] == 3);
 	puts("Link6 all bond masks, deadline priority, recovery, channel gates, freeze timeline and timer wrap passed");
 }
