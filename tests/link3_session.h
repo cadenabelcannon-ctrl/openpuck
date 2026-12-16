@@ -33,7 +33,12 @@ static bool linkStatsPoll(uint8_t, bool, bool, uint32_t, uint8_t, PollMode mode,
 static void observeCohort(int, bool, bool, uint32_t)
 {
 }
-static void link4Attempt(uint8_t, uint8_t, bool, bool, bool, bool, uint32_t)
+static uint8_t crcPolicy()
+{
+	return 2;
+}
+static void link4Attempt(uint8_t, uint8_t, bool, bool, bool, bool, uint32_t,
+			 uint8_t)
 {
 }
 static void link3Fault(int)
@@ -120,7 +125,7 @@ static void testSwitchSession(bool timing)
 	rfConnStep();
 	uint32_t target = us + 24;
 	unsigned answers[2] = {};
-	bool late = false;
+	bool late = false, offRotated = false;
 	unsigned maps = 0, versions = 0, beforeEmpty = 0;
 	for (int n = 0; n < 5000; n++) {
 		// Start on controller 3. Inject three short fades, then a
@@ -248,8 +253,22 @@ static void testSwitchSession(bool timing)
 					good = true;
 				}
 			}
-			if (good &&
-			    !(n >= 1800 && n % 8 == 0 && attempts == 1)) {
+			// Two identical 24 ms fades. Only channel 52 is audible.
+			if ((n >= 540 && n < 546) || (n >= 580 && n < 586)) {
+				if (n < 546)
+					assert(tuned == 52);
+				else if (tuned != 52)
+					offRotated = true;
+				good = false;
+			}
+			if (!good && n >= 540 && n < 586 && tuned == 52) {
+				at(us + 120);
+				event(radio.EVENTS_ADDRESS);
+				at(us + 170);
+				radio.EVENTS_CRCERROR = 1;
+				end();
+			} else if (good && !(n >= 1800 && n % 8 == 0 &&
+					     attempts == 1)) {
 				at(us + 120);
 				event(radio.EVENTS_ADDRESS);
 				at(us + 170);
@@ -281,6 +300,17 @@ static void testSwitchSession(bool timing)
 			assert(g_connReplyMs[2] == ms);
 			assert(!adaptive::engine().search[2].missing);
 			assert(transport::stats().slot[2].empty == n - 399);
+		}
+		if ((n >= 540 && n < 546) || (n >= 580 && n < 586)) {
+			assert(g_connReplyMs[2] ==
+			       5000 + 4 * (n < 546 ? 539 : 579));
+			assert(adaptive::engine().search[2].missing ==
+			       (n >= 580));
+		}
+		if (n == 587) {
+			auto &ev = transport::stats().slot[2].evidence;
+			assert(offRotated && ev.finished[0] == 1 &&
+			       ev.finished[1] == 1);
 		}
 		if (n == 1603)
 			assert(!adaptive::engine().hunt.found);

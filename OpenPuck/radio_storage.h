@@ -238,6 +238,27 @@ uint8_t configuredChannelLock()
 		       settings.lockChannel :
 		       0;
 }
+// Unused bytes on older boards were zero or erased.
+uint8_t crcPolicy()
+{
+	const uint8_t v = settings.reserved[0];
+	return v >= 0xc0 && v <= 0xc2 ? v - 0xc0 : 1;
+}
+bool setCrcPolicy(uint8_t mode)
+{
+	if (mode > 2 || g_usbMode != MODE_SW_PRO || sessionPending ||
+	    anySlotLinkUp() || !inputIdleQuiet() || !storageWritable())
+		return false;
+	if (crcPolicy() == mode)
+		return true;
+	const auto old = settings.reserved[0];
+	settings.reserved[0] = 0xc0 + mode;
+	if (saveCfg())
+		return true;
+	settings.reserved[0] = old;
+	return false;
+}
+
 bool setChannelLock(uint8_t ch)
 {
 	if (g_usbMode != MODE_SW_PRO || (ch && spectrum::index(ch) < 0) ||

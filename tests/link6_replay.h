@@ -213,7 +213,7 @@ static void testPolicy6()
 	assert(!out[0] && !out[recordSize + 1] && out[1] == 1 && out[3] == 42 &&
 	       out[6] == 11 && out[46] == 5 && out[47] == 46 && out[54] == 1 &&
 	       out[56] == 1 && out[58] == 1 && out[78] == 1 && out[84] == 1 &&
-	       out[94] == 6 && out[118] == 7 && out[142] == 9 &&
+	       out[94] == 10 && out[95] == 46 && out[142] == 9 &&
 	       out[166] == 2 && out[214] == 2 && out[238] == 3);
 	puts("Link6 all bond masks, deadline priority, recovery, channel gates, freeze timeline and timer wrap passed");
 }

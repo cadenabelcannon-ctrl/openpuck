@@ -651,6 +651,10 @@ static void handleArchive(const uint8_t *buf)
 		out[27] = 1;
 		out[28] = g_channelLock;
 		out[29] = configuredChannelLock();
+		out[30] = 1;
+		out[31] = crcPolicy();
+	} else if (buf[0] == 0x2f && id == 13 && buf[3] == 1) {
+		out[0] = setCrcPolicy(part);
 	} else if (buf[0] == 0x2f && id == 12 && buf[3] == 1) {
 		out[0] = setChannelLock(part);
 	} else if (buf[0] == 0x2e && id == 11 && part < 3 &&

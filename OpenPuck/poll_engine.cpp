@@ -246,6 +246,7 @@ bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 			    RADIO_SHORTS_END_DISABLE_Msk |
 			    RADIO_SHORTS_ADDRESS_RSSISTART_Msk |
 			    RADIO_SHORTS_DISABLED_RSSISTOP_Msk;
+	NRF_RADIO->EVENTS_RSSIEND = 0;
 	NRF_RADIO->EVENTS_CRCOK = 0;
 	NRF_RADIO->EVENTS_CRCERROR = 0;
 	NRF_RADIO->EVENTS_DISABLED = 0;
@@ -363,6 +364,9 @@ bool pollAsyncRead(ExchangeResult &result)
 	const bool turned = box.txOnly || box.survey ||
 			    !(NRF_PPI->CHEN & turnBit);
 	const bool ended = box.survey || NRF_RADIO->EVENTS_END;
+	result.rssi = box.crc && NRF_RADIO->EVENTS_RSSIEND ?
+			      NRF_RADIO->RSSISAMPLE & 127u :
+			      0;
 	result.measured = measuring;
 	result.gated = box.gated;
 	result.early = box.earlyTimeout() && !box.crc;

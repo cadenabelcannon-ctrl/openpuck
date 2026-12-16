@@ -19,6 +19,7 @@ struct ExchangeResult {
 	bool fault;
 	bool measured, gated, early;
 	uint32_t addressUs;
+	uint8_t rssi;
 };
 bool pollAsyncArm(const PollCycle &cycle, const uint8_t *data, uint8_t len);
 bool pollAsyncRead(ExchangeResult &result);
