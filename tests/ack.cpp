@@ -1,0 +1,123 @@
+#include "poll_cycle.h"
+#include "radio_search.h"
+#include "radio_telemetry.h"
+#include <cassert>
+#include <cstdio>
+
+// A single private pipe. Token values stand for distinct packet CRCs.
+// The experiment assumes no CRC collisions and no unrelated reports.
+struct Ibex {
+	unsigned readyAt = 0, queued = 0, delivered = 0, previous = 0, work = 0;
+	bool receive(unsigned us, unsigned pid, unsigned token, bool e3)
+	{
+		if (readyAt && us >= readyAt) {
+			if (queued < 2)
+				++queued;
+			readyAt = 0;
+		}
+		const unsigned key = token * 4 + (pid & 3);
+		if (previous != key) {
+			previous = key;
+			++work;
+			if (delivered && queued)
+				--queued;
+			if (e3)
+				readyAt = us + 2076;
+		}
+		delivered = queued != 0;
+		return delivered;
+	}
+};
+int main()
+{
+	Ibex pad;
+	assert(!pad.receive(0, 0, 1, true));
+	assert(!pad.receive(1400, 0, 1, true) && pad.work == 1);
+	assert(pad.receive(4000, 1, 1, true));
+	assert(pad.receive(5200, 1, 1, true) && pad.work == 2);
+	assert(!pad.receive(5500, 1, 2, false) && pad.work == 3);
+	assert(pad.receive(8000, 2, 1, true));
+	assert(pad.receive(10500, 0, 2, false));
+	assert(!pad.receive(12000, 3, 1, true));
+	assert(pad.receive(16000, 0, 1, true));
+
+	for (unsigned pid = 0; pid < 4; ++pid) {
+		PollCycle c;
+		c.begin(0, 74, pid, 0, 0);
+		for (unsigned s1 = 0; s1 < 8; ++s1) {
+			assert(c.emptyAck(true, 0, s1, true) ==
+			       (s1 == c.tag()));
+			assert(!c.emptyAck(false, 0, s1, true));
+			assert(!c.emptyAck(true, 1, s1, true));
+			assert(!c.emptyAck(true, 0, s1, false));
+		}
+		c.stage = ExchangeStage::Relay;
+		assert(!c.emptyAck(true, 0, c.tag(), true));
+	}
+	// A series of correctly echoed empty ACKs keeps the radio present.
+	// The input clock must expire even while the radio stays up.
+	adaptive::Search old, now;
+	unsigned wrong = 0;
+	uint32_t base = 0xfffffff0;
+	transport::Timeline log;
+	log.seen = true;
+	log.last = base;
+	for (unsigned ms = 4; ms <= 400; ms += 4) {
+		PollCycle c;
+		c.begin(0, 74, ms / 4, 0, 0);
+		const auto t = base + 1000 * ms;
+		bool ack = c.emptyAck(true, 0, c.tag(), true);
+		old.observed(74, t, false);
+		now.observed(74, t, ack);
+		wrong += old.choose(74, t, true) >= 2;
+		assert(!now.choose(74, t, true));
+		assert(!c.retry(ack, true, true));
+		assert(PollCycle::inputCurrent(base + ms, base) == (ms < 300));
+		if (ms == 12)
+			log.relay(t - 4000);
+		log.pollContact(t, ack, false);
+	}
+	assert(wrong && log.empty == 100 && log.emptyDuringGap == 98 &&
+	       log.emptyAfterRelay == 1);
+	log.connected(74, true);
+	log.announced();
+	log.connected(74, false);
+	assert(log.versionSent && !log.ready && !log.maps);
+	log.connected(52, false);
+	assert(log.versionSent);
+	log.connected(52, true);
+	assert(!log.versionSent);
+	// Asymmetric loss. A controller hears the poll, while the receiver
+	// misses the ACK. An identical retry must not consume the queue twice.
+	for (unsigned fade = 4000; fade < 500000; fade += 4000) {
+		Ibex i;
+		adaptive::Search s;
+		bool restored = false;
+		for (unsigned t = 0; t <= fade + 12000 && !restored;
+		     t += 4000) {
+			bool primaryHeard = false;
+			for (unsigned offset = 0; offset <= 1500;
+			     offset += 1500) {
+				unsigned us = t + offset;
+				auto arm = s.choose(74, us, true);
+				bool onHome = arm < 2;
+				unsigned jobs = i.work;
+				bool payload = onHome &&
+					       i.receive(us, t / 4000, 1, true);
+				if (offset && onHome && primaryHeard)
+					assert(i.work == jobs);
+				primaryHeard = onHome;
+				bool heard = onHome && us >= fade;
+				s.observed(74, us, heard);
+				if (heard) {
+					assert(!s.missing);
+					restored = payload;
+					break;
+				}
+			}
+		}
+		assert(restored);
+	}
+	printf("400 ms forced empty ACKs: %u off-home selections before, zero after. Queue, duplicate, relay and input expiry tests passed.\n",
+	       wrong);
+}

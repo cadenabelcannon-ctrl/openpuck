@@ -36,6 +36,38 @@ struct Migration {
 };
 struct Timeline {
 	Migration moves;
+	bool versionSent = false, relayPending = false;
+	uint8_t requests = 0;
+	uint32_t relayUs = 0;
+	uint16_t empty = 0, emptyBackup = 0, emptyAfterRelay = 0,
+		 emptyDuringGap = 0;
+	void relay(uint32_t us)
+	{
+		relayPending = true;
+		relayUs = us;
+	}
+	void pollContact(uint32_t us, bool bareAck, bool backup)
+	{
+		if (bareAck) {
+			if (empty < 65535)
+				++empty;
+			if (backup && emptyBackup < 65535)
+				++emptyBackup;
+			if (relayPending && us - relayUs <= 8000 &&
+			    emptyAfterRelay < 65535)
+				++emptyAfterRelay;
+			if (seen && us - last >= 10000 && us - last < 500000 &&
+			    emptyDuringGap < 65535)
+				++emptyDuringGap;
+		}
+		relayPending = false;
+	}
+	void announced()
+	{
+		versionSent = true;
+		if (requests < 255)
+			++requests;
+	}
 	uint32_t targeted = 0, deferredMoves = 0, returns = 0;
 	uint16_t earliest = unknown, longestReturn = 0, versions[3] = {};
 	void discovery(uint32_t age, bool moving)
@@ -59,6 +91,8 @@ struct Timeline {
 	uint32_t sent = 0;
 	void connected(uint8_t ch, bool returning)
 	{
+		if (returning)
+			versionSent = false;
 		if (home != ch || returning) {
 			home = ch;
 			tries = 0;
@@ -295,15 +329,22 @@ struct Stats {
 		u32(m.foundNew);
 		u32(m.expired);
 		u16(m.combined);
-		*p++ = 8;
+		// Keep the same record size and three full traces. The panel
+		// renders saturated counts as lower bounds.
+		*p++ = 9;
 		*p++ = 22;
-		u32(s.targeted);
-		u32(s.deferredMoves);
-		u32(s.returns);
+		u16(s.targeted > 65535 ? 65535 : s.targeted);
+		u16(s.deferredMoves > 65535 ? 65535 : s.deferredMoves);
+		u16(s.returns > 65535 ? 65535 : s.returns);
 		u16(s.earliest);
 		u16(s.longestReturn);
+		u16(s.empty);
+		u16(s.emptyBackup);
+		u16(s.emptyAfterRelay);
+		u16(s.emptyDuringGap);
+		*p++ = s.requests;
 		for (auto v : s.versions)
-			u16(v);
+			*p++ = v > 255 ? 255 : v;
 		for (unsigned i = 0; i < 3 && i < s.count; i++) {
 			const auto &g = s.history[(s.count - 1 - i) % 8];
 			*p++ = 2;

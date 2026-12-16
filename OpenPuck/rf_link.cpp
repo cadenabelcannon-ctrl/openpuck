@@ -638,6 +638,11 @@ void rfLinkTask()
 		for (int s = 0; s < NSLOT; s++) {
 			bool up = g_slot[s].used && g_connReplyMs[s] != 0 &&
 				  (millis() - g_connReplyMs[s] < 300u);
+			// An ACK proves contact but cannot extend the life of held controls.
+			if (pollAsyncSelected())
+				up = up && PollCycle::inputCurrent(
+						   millis(),
+						   g_rfHopInputLastReportMs[s]);
 			if (wasUp[s] && !up) {
 				memset(&g_in[s], 0, sizeof g_in[s]);
 				tritonTimestamp47Reset((uint8_t)s);

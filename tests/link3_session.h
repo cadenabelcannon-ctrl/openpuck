@@ -83,7 +83,7 @@ static uint8_t rfConnTx(int, int, uint8_t *, int, int = 0)
 }
 static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
 {
-	if (!got || !ok)
+	if (!got || !ok || !rfrx[0])
 		return 0;
 	g_connReplyMs[k] = ms;
 	++g_stF1[k];
@@ -120,11 +120,13 @@ static void testSwitchSession()
 	uint32_t target = us + 24;
 	unsigned answers[2] = {};
 	bool late = false;
-	unsigned maps = 0;
+	unsigned maps = 0, versions = 0, beforeEmpty = 0;
 	for (int n = 0; n < 5000; n++) {
 		// Start on controller 3. Inject three short fades, then a
 		// two-second loss. Only controller 1 answers after the loss.
 		ms = 5000 + n * 4;
+		if (n == 400)
+			beforeEmpty = captures;
 		if (n == 2000)
 			pendingBuzz = true;
 		if (n == 1602)
@@ -159,9 +161,17 @@ static void testSwitchSession()
 				continue;
 			}
 			if (exchange.stage == ExchangeStage::Map) {
-				assert(tuned == 52 && rfrx[0] == 4 &&
-				       rfrx[2] == 0xe4 && rfrx[3] == 52 &&
-				       rfrx[4] == 2 && rfrx[5] == 80);
+				bool version = exchange.opcode == 0xe7;
+				if (version) {
+					++versions;
+					assert(tuned == 52 && rfrx[0] == 3 &&
+					       rfrx[2] == 0xe7 && !rfrx[3] &&
+					       rfrx[4] == 1);
+				} else
+					assert(tuned == 52 && rfrx[0] == 4 &&
+					       rfrx[2] == 0xe4 &&
+					       rfrx[3] == 52 && rfrx[4] == 2 &&
+					       rfrx[5] == 80);
 				assert(timer.CC[2] - target < 4000);
 				at(timer.CC[0]);
 				event(timer.EVENTS_COMPARE[0]);
@@ -169,11 +179,15 @@ static void testSwitchSession()
 				end();
 				at(us + 290);
 				rfrx[0] = 0;
-				if (!maps++)
+				if (!version && !maps++)
 					rfrx[1] ^= 2;
 				radio.EVENTS_CRCOK = 1;
 				end();
 				rfAsyncService();
+				if (version)
+					assert(!transport::stats()
+							.slot[g_curSlot]
+							.ready);
 				if (maps == 1)
 					assert(!transport::stats()
 							.slot[2]
@@ -225,6 +239,10 @@ static void testSwitchSession()
 			if (good &&
 			    !(n >= 1800 && n % 8 == 0 && attempts == 1)) {
 				at(us + 290);
+				if (n >= 400 && n < 501) {
+					assert(attempts == 1 && tuned == 52);
+					rfrx[0] = 0;
+				}
 				radio.EVENTS_CRCOK = 1;
 				end();
 			} else {
@@ -237,6 +255,12 @@ static void testSwitchSession()
 					    -1;
 			rfAsyncService();
 		}
+		if (n >= 400 && n < 501) {
+			assert(captures == beforeEmpty);
+			assert(g_connReplyMs[2] == ms);
+			assert(!adaptive::engine().search[2].missing);
+			assert(transport::stats().slot[2].empty == n - 399);
+		}
 		if (n == 1603)
 			assert(!adaptive::engine().hunt.found);
 		if (n == 1604) {
@@ -247,7 +271,7 @@ static void testSwitchSession()
 		clean();
 		target += 4000;
 	}
-	assert(late && maps >= 3);
+	assert(late && maps >= 3 && versions == 2);
 	assert(transport::stats().slot[0].moves.combined == 1);
 	auto &samples = transport::stats().slot[2].sample;
 	assert(answers[0] && answers[1] && samples[1].fresh == 1 &&
@@ -262,7 +286,8 @@ static void testSwitchSession()
 	assert(counts[POLL_ASYNC] >= 5000 && !counts[0] && !counts[1] &&
 	       !counts[2]);
 	// Early alternate replies split one simulated fade below the burst threshold.
-	assert(!failures && bursts == 3 && captures > 4400 && g_curSlot == 0);
+	assert(!failures && bursts == 3 && captures > 4400 - 101 &&
+	       g_curSlot == 0);
 	assert((pollEngineStatus() & 0x3f) == 39);
 	// An unavailable PPI channel must neither inflate D's share nor
 	// start a blocking poll. Resume when the resource is free.

@@ -2865,6 +2865,14 @@ function parseL6(f){
      lines=lines.map(x=>x.replace("Link8 probe · 12–499 ms since reply","Link9 rotation · 10.01–500 ms from first miss").replace("only retries after a matching reply counted","rotation requires a matching reply").replace("Link8 migrations","Link9 migrations").replace(" retries · next home poll within 8 ms after fresh retry"," attempts · next home poll within 8 ms after fresh response"));
      lines.push("Link9 reconciliation · "+u32(f,b)+" searches · "+u32(f,b+4)+" probes · old primary "+u32(f,b+8)+" · new primary "+u32(f,b+12),
       "Expired searches (500 ms) · "+u32(f,b+16)+" · combined rumble polls "+(u16(f,b+20)===65535?"65535+":u16(f,b+20)));
+   }else if(tag===9){
+     if(len!==22)return null;
+     const count=i=>u16(f,b+i)===65535?"65535+":u16(f,b+i);
+     const short=i=>f[b+i]===255?"255+":f[b+i];
+     lines.push("Link11 discovery · "+count(0)+" targeted E1 arms · "+count(2)+" E4 deferrals · earliest gap age "+(u16(f,b+6)===65535?"—":u16(f,b+6)+" ms"),
+       "Fresh input gaps 500–2499 ms · "+count(4)+" · longest "+(u16(f,b+8)?u16(f,b+8)+" ms":"—"),
+       "E7 requests "+short(18)+" · F3 protocol reports · v0 "+short(19)+" · v1 "+short(20)+" · unknown "+short(21),
+       "Empty E3 ACKs "+count(10)+" · off primary "+count(12)+" · first poll within 8 ms of separate relay "+count(14)+" · 10–499 ms since fresh input "+count(16));
    }else if(tag===8){
      if(len!==22)return null;
      lines.push("Link10 discovery · "+u32(f,b)+" targeted E1 arms · "+u32(f,b+4)+" E4 deferrals · earliest gap age "+(u16(f,b+12)===65535?"—":u16(f,b+12)+" ms"),
