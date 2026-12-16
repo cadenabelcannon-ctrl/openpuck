@@ -1,3 +1,4 @@
+#include "adaptive_map.h"
 #pragma once
 
 static void rfJournalBuilderResetChannel(uint8_t index)
@@ -146,8 +147,10 @@ static bool rfChannelRetuneNoControllers(uint8_t channel, unsigned long now)
 {
 	if (g_channelLock)
 		return false;
-	if (rfChannelHistoryPoolIndex(channel) < 0 || rfChannelLiveMask(now) ||
-	    g_rfChHandoffState != RF_CH_IDLE || g_rfChGroupActive)
+	if ((rfChannelHistoryPoolIndex(channel) < 0 &&
+	     !(strictSwitchPolling() && adaptive::primary(channel))) ||
+	    rfChannelLiveMask(now) || g_rfChHandoffState != RF_CH_IDLE ||
+	    g_rfChGroupActive)
 		return false;
 	if (channel == g_sessCh)
 		return true;

@@ -16,14 +16,25 @@ static void finishAuxiliary(const ExchangeResult &r)
 {
 	const auto stage = exchange.stage;
 	exchange.stage = ExchangeStage::Idle;
-	if (stage == ExchangeStage::Survey) {
-		int i = spectrum::index(exchange.channel);
-		if (i >= 0)
-			finishSurvey(i,
-				     !r.fault && NRF_RADIO->EVENTS_RSSIEND ?
-					     (NRF_RADIO->RSSISAMPLE & 127u) :
-					     0,
-				     millis());
+	if (stage == ExchangeStage::Move) {
+		bool ack = !r.fault && r.reply == POLL_RECEIVED &&
+			   (rfrx[1] & 7) == (exchange.tag() & 7) &&
+			   (!rfrx[0] || (rfrx[0] <= 96 &&
+					 (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
+		if (ack && rfrx[0]) {
+			auto k = exchange.slot;
+			auto seq = g_rfHopInputReportSeq[k];
+			rfDecodeReply(k, exchange.channel, 0xe4, true, true);
+			if (seq != g_rfHopInputReportSeq[k])
+				switchProCapture(k, r.receivedUs);
+		}
+		scoredProgress(millis(), ack);
+	} else if (stage == ExchangeStage::Survey) {
+		finishSurvey(exchange.channel,
+			     !r.fault && NRF_RADIO->EVENTS_RSSIEND ?
+				     (NRF_RADIO->RSSISAMPLE & 127u) :
+				     0,
+			     millis());
 		++transport::stats().scans;
 	} else if (stage == ExchangeStage::Handoff) {
 		bool ok = r.reply == POLL_RECEIVED &&
@@ -40,6 +51,24 @@ static void scheduleAuxiliary()
 	    rfJournalBuilderActive() || rfChannelHandoffOwnsRadio())
 		return;
 	const uint32_t now = millis();
+	auto &m = adaptive::engine().move;
+	if (m.sending()) {
+		if (!pollEngineRoom(1700u))
+			return;
+		uint8_t data[] = { 0xe4, m.target(), 2, 80 };
+		exchange.begin(m.slot, m.tune(now), g_pollPid[m.slot]++, 0, 0);
+		exchange.stage = ExchangeStage::Move;
+		radioBeat(5, m.slot, exchange.channel, false);
+		if (pollAsyncArm(exchange, data, sizeof data)) {
+			++m.step;
+			++transport::stats().slot[m.slot].moves.commands;
+		} else {
+			link3Fault(m.slot);
+			radioBeat(0, m.slot, exchange.channel, false);
+			exchange.stage = ExchangeStage::Idle;
+		}
+		return;
+	}
 	bool connected = anySlotLinkUp();
 	bool focus = !g_slotPoweredOff[g_curSlot] && g_connReplyMs[g_curSlot] &&
 		     PollCycle::focus(now - g_connReplyMs[g_curSlot]);

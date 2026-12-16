@@ -1,3 +1,4 @@
+#include "adaptive_map.h"
 #pragma once
 
 #define RF_HOP_ACT_DIGITAL 0x01u
@@ -632,7 +633,8 @@ static void rfChannelGroupHandoffTask(unsigned long now)
 
 static void rfChannelHandoffTask()
 {
-	if (!g_rfChGroupActive)
+	if (adaptive::engine().move.phase != adaptive::Move::Idle ||
+	    !g_rfChGroupActive)
 		return;
 	rfChannelGroupHandoffTask(millis());
 }
@@ -641,6 +643,8 @@ static void rfChannelHandoffTask()
 // The per-slot session ADDRESS is what isolates the controllers from each other; the channel is global.
 void rfHopTo(uint8_t newCh)
 {
+	if (strictSwitchPolling() && newCh == 80)
+		return;
 	if (newCh == g_sessCh || g_rfChHandoffState != RF_CH_IDLE)
 		return;
 	if (newCh < 4u || newCh > 80u || (newCh & 1u))

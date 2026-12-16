@@ -76,6 +76,8 @@ static uint64_t rfRecoveryTargetBit(uint8_t ch)
 
 static bool rfRecoveryTargetFailed(uint8_t ch)
 {
+	if (strictSwitchPolling() && (ch == 2 || ch == 80))
+		return true;
 	const uint64_t bit = rfRecoveryTargetBit(ch);
 	return bit && (g_recoveryFailedTargetMask & bit);
 }

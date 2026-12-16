@@ -1,5 +1,6 @@
 #include "radio.h"
 #include "bonds.h" // g_slot[]
+#include "poll_plan.h"
 #include "config.h"
 
 // Pairing rendezvous bytes from IBEX rodata. The 0x91A2A793 key preceding "ibex" is a DIFFERENT key,
@@ -27,6 +28,10 @@ void rfApplyStartupLastGoodChannel()
 		g_sessCh = g_channelLock;
 	else if (g_rfStartupLastGoodChannel)
 		g_sessCh = g_rfStartupLastGoodChannel;
+	if (!g_channelLock && g_usbMode == MODE_SW_PRO &&
+	    pollMode(cfgExtRead(CFG_EXT_ENGINE)) == POLL_ASYNC &&
+	    (g_sessCh == 2 || g_sessCh == 80))
+		g_sessCh = 74;
 }
 
 bool saveRfStartupLastGoodChannel(uint8_t channel)

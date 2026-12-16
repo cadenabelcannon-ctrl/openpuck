@@ -546,6 +546,7 @@ static unsigned long g_lastStream = 0;
 #include "rf_session_input.h"
 #include "rf_radio_reporting.h"
 #include "rf_channel_survey.h"
+#include "rf_scored_move.h"
 #include "rf_channel_decision.h"
 #include "rf_session_dispatch.h"
 #include "rf_scheduled_jobs.h"
