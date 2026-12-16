@@ -134,7 +134,7 @@ struct RadioModel {
 	uint32_t STATE, EVENTS_DISABLED, EVENTS_END, EVENTS_CRCOK,
 		EVENTS_CRCERROR;
 	uint32_t TASKS_TXEN, TASKS_RXEN, TASKS_DISABLE, SHORTS;
-	uintptr_t PACKETPTR;
+	uint32_t PCNF0; uintptr_t PACKETPTR;
 };
 static RadioModel radio;
 static auto NRF_RADIO = &radio;
@@ -147,7 +147,7 @@ static void rfConfigIdle(uint8_t ch)
 {
 	tuned = ch;
 	assert(ch == 52 || ch == 2 || ch == 80 || ch == 8);
-	radio.PACKETPTR = (uintptr_t)rfrx;
+	radio.PCNF0=0x30008;radio.PACKETPTR = (uintptr_t)rfrx;
 }
 static int modelPeer = -1;
 static int expectedSlot = 2;
@@ -253,7 +253,7 @@ int main()
 		assert(pollAsyncArm(c, &e3, 1));
 		assert(!primask && timer.CC[0] == expected &&
 		       timer.CC[2] == expected + 1316);
-		assert(radio.PACKETPTR == (uintptr_t)rfrx);
+		assert(radio.PCNF0==0x01030008);assert(radio.PACKETPTR == (uintptr_t)rfrx);
 		assert(rfrx[0] == 1 && rfrx[1] == pollS1(i) && rfrx[2] == e3);
 		assert(!pollAsyncRead(r));
 		at(expected);

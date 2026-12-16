@@ -201,6 +201,9 @@ bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 		   scan = c.stage == ExchangeStage::Survey;
 	const bool turnRx = !txOnly && !scan;
 	rfConfigIdle(c.channel);
+	// Proteus uses a 16-bit preamble for BLE 2M. Keep the 96-byte DMA cap.
+	if (!scan && NRF_RADIO->PCNF0 == 0x00030008u)
+		NRF_RADIO->PCNF0 = 0x01030008u;
 	if (c.stage == ExchangeStage::Discovery)
 		rfSetAddr(g_rfBase, g_rfPrefix);
 	else

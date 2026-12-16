@@ -36,6 +36,22 @@ struct Migration {
 };
 struct Timeline {
 	Migration moves;
+	uint32_t targeted = 0, deferredMoves = 0, returns = 0;
+	uint16_t earliest = unknown, longestReturn = 0, versions[3] = {};
+	void discovery(uint32_t age, bool moving)
+	{
+		++targeted;
+		deferredMoves += moving;
+		if (age < earliest)
+			earliest = age;
+	}
+	uint8_t protocol(const uint8_t *payload, uint8_t len)
+	{
+		const unsigned v = len >= 2 && payload[1] <= 1 ? payload[1] : 2;
+		if (versions[v] < 65535)
+			++versions[v];
+		return v == 2 ? 255 : v;
+	}
 	RetrySample sample[3];
 	uint16_t maps = 0, confirmed = 0;
 	uint8_t home = 0, tries = 0;
@@ -152,6 +168,12 @@ struct Timeline {
 				usbPending = false;
 				steady = 0;
 			} else if (elapsed >= 100000u) {
+				if (elapsed >= 500000u) {
+					++returns;
+					if (msOffset(elapsed) > longestReturn)
+						longestReturn =
+							msOffset(elapsed);
+				}
 				current.fresh = msOffset(elapsed);
 				current.start = wall;
 				lastGapUs = last;
@@ -236,8 +258,8 @@ struct Stats {
 		u16(s.quantile(990));
 		u16(s.quantile(999));
 		u16(s.samples > 65535 ? 65535 : s.samples);
-		// Keep four detailed freezes plus retry and migration evidence.
-		static_assert(45 + 4 * 24 + 48 + 24 + 24 + 3 <= recordSize,
+		// Keep three detailed freezes plus retry and migration evidence.
+		static_assert(45 + 3 * 24 + 24 + 48 + 24 + 24 + 3 <= recordSize,
 			      "retry samples");
 		*p++ = 5;
 		*p++ = 46;
@@ -273,7 +295,16 @@ struct Stats {
 		u32(m.foundNew);
 		u32(m.expired);
 		u16(m.combined);
-		for (unsigned i = 0; i < 4 && i < s.count; i++) {
+		*p++ = 8;
+		*p++ = 22;
+		u32(s.targeted);
+		u32(s.deferredMoves);
+		u32(s.returns);
+		u16(s.earliest);
+		u16(s.longestReturn);
+		for (auto v : s.versions)
+			u16(v);
+		for (unsigned i = 0; i < 3 && i < s.count; i++) {
 			const auto &g = s.history[(s.count - 1 - i) % 8];
 			*p++ = 2;
 			*p++ = 22;

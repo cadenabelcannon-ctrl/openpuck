@@ -114,6 +114,15 @@ struct Scheduler {
 		}
 		return -1;
 	}
+	// Ibex leaves the private map after about 500 ms. Give an overdue
+	// shared E1 to that bond, without raising the discovery rate.
+	static bool rendezvous(uint32_t age, uint32_t sinceDisc, bool connected,
+			       bool eligible, bool moving, bool room)
+	{
+		return eligible && !connected && room && age >= 500 &&
+		       age < 1500 && (age < 1000 || moving) &&
+		       sinceDisc >= (age < 1000 ? 40u : 8u);
+	}
 	bool rescue = false, tripped = false;
 	uint8_t failures = 0, reason = 0;
 	void fault(uint8_t kind)

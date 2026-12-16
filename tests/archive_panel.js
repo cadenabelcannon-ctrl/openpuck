@@ -70,6 +70,11 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  saved.set([7,22,3,0,0,0,7,0,0,0,1,0,0,0,2,0,0,0,4,0,0,0,50,0],479);
  const recovery=(await api.readLinkStats(saved)).saved.trace;
  assert.match(recovery,/Link9 rotation/);
+ saved.set([8,22,5,0,0,0,2,0,0,0,1,0,0,0,245,1,88,2,0,0,4,0,0,0],503);
+ const link10=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(link10,/5 targeted E1 arms.*2 E4 deferrals.*501 ms/);
+ assert.match(link10,/longest 600 ms/);
+ assert.match(link10,/v1 4/);
  assert.match(recovery,/3 searches .*7 probes .*old primary 1 .*new primary 2/);
  assert.match(recovery,/combined rumble polls 50/);
  assert.doesNotMatch(recovery,/Link8 probe/);
