@@ -12,4 +12,5 @@ touch "$work/config.h" "$work/radio.h"
 "${CXX:-c++}" "${flags[@]}" -I"$work" -IOpenPuck tests/link3_peripherals.cpp -o "$work/hw"
 "${CXX:-c++}" "${flags[@]}" -IOpenPuck tests/link_stability.cpp OpenPuck/link_stats.cpp -o "$work/link"
 "$work/hw"
+"$work/hw" timing
 "$work/link"

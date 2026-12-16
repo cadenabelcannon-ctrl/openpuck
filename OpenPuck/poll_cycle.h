@@ -102,12 +102,23 @@ struct ReplyWindow {
 	}
 };
 
+namespace replyFrame
+{
+constexpr uint8_t maximum = 128;
+inline bool complete(int index, uint8_t length, int end)
+{
+	// The DMA tail can still contain a report from a previous response.
+	return length && index + 2 + length <= end;
+}
+}
+
 struct PollCycle {
 	ExchangeStage stage = ExchangeStage::Idle;
 	uint8_t slot, channel, pid, opcode;
 	uint32_t seq, f1;
 	bool recovery;
 	bool emptyContact;
+	bool measureAddress = false, gateAddress = false;
 	// A duplicate may still be acknowledged. Only trust a header echo on
 	// an established private link, never a discovery or shutdown packet.
 	bool emptyAck(bool crc, uint8_t len, uint8_t s1, bool established) const
@@ -123,6 +134,7 @@ struct PollCycle {
 		return last && now - last < 300u;
 	}
 	uint16_t retryOffset;
+	uint8_t pollLength = 1;
 	uint8_t sampleArm, physical;
 	bool reconciling, firstBackup, combined;
 
@@ -141,7 +153,7 @@ struct PollCycle {
 		opcode = 0xe3;
 		seq = input;
 		f1 = replies;
-		emptyContact = recovery = false;
+		measureAddress = gateAddress = emptyContact = recovery = false;
 		retryOffset = 0;
 		sampleArm = 0;
 		physical = ch;

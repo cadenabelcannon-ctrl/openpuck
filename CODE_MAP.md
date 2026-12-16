@@ -122,7 +122,7 @@ re-add wake mouse + `g_active->mountSlots(k)` + WebUSB in locked instance order,
 ### `radio.cpp` / `radio.h` — hardware layer (loop task)
 - Programs `NRF_RADIO` directly (PHY=Ble_2Mbit, ENDIAN=Big, no whitening, CRC16
   poly 0x11021/init 0xFFFF, ESB-DPL framing). No SoftDevice.
-- **DMA buffers `rfrx[100]`, `rftx[100]`** (declared >= MAXLEN+2 = 66+). Shared by
+- **DMA buffers `rfrx[132]`, `rftx[100]`** (D receives up to 128 payload bytes in rfrx, legacy paths retain a 96-byte cap). Shared by
   `rf_link.cpp` AND `rf_diag.cpp` with **no guarding** (see §13).
 - `g_rfBase[4]="ibex"`, `g_rfPrefix=0x10`, `g_rfCh=2` — shared discovery rendezvous.
 - `g_sessCh=18` — connected-session channel (global across slots).
@@ -554,7 +554,7 @@ State touched by **both** the loop task and the usbd task (the synchronization-c
 | **`g_swProReportMode[NSLOT]`** | usbd `jcSubcmd` + loop `mountSlots` | loop `task` | **not volatile** |
 | **`g_steamAliveMs` / `g_resumeMs`** (puck_hid) | usbd `handleSet`/`handleGet` + loop `task` | both | none |
 | **`g_hapLog[4096]`** (`OPK_LOG`) | usbd + loop `hapLogAdd` | loop drain | PRIMASK in `hapLogAdd` |
-| **`rfrx[100]`/`rftx[100]` + `NRF_RADIO`** | loop `rf_link` AND loop `rf_diag` | same | **no guard** — relies on diag-modes-off assumption (both are loop task, so no preemption between them, but no arbitration of radio state) |
+| **`rfrx[132]`/`rftx[100]` + `NRF_RADIO`** | loop `rf_link` AND loop `rf_diag` | same | **no guard** — relies on diag-modes-off assumption (both are loop task, so no preemption between them, but no arbitration of radio state) |
 
 **`hapticSteamRumble()` is the one app function legitimately entered from the usbd task**
 (via the ps5/hidgyro/xinput/switch-pro rumble callbacks) as well as the loop task; its

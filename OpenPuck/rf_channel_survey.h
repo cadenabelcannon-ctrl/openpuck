@@ -242,6 +242,11 @@ static uint8_t policyTarget(uint32_t now)
 	return transport::channels().choose(policy, now, avoid, good, neutral);
 }
 
+void resetRetryCounts()
+{
+	policy.retry.resetCounts();
+}
+
 void link5Report(uint8_t *out)
 {
 	memset(out, 0, spectrum::reportSize);
@@ -280,8 +285,15 @@ void link5Report(uint8_t *out)
 		out[57 + 3 * i] = policy.air[i].floorDb(now);
 		out[58 + 3 * i] = policy.air[i].count;
 	}
-	put(98, policy.residence.polls);
-	put(102, policy.residence.lost);
-	out[106] = policy.retry.best();
-	out[107] = policy.owner;
+	// Replace the unused report tail only. Old frames have
+	// best-arm 0..3 at byte 106. The two counts saturate at 24 bits.
+	const auto &r = policy.retry;
+	for (unsigned i = 0; i < 3; i++) {
+		out[98 + i] = r.gated >> (8 * i);
+		out[101 + i] = r.early >> (8 * i);
+	}
+	out[104] = r.large;
+	out[105] = r.large >> 8;
+	out[106] = 0xc0 | r.lateMask;
+	out[107] = r.maximum;
 }

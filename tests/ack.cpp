@@ -3,6 +3,7 @@
 #include "radio_telemetry.h"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 // A single private pipe. Token values stand for distinct packet CRCs.
 // The experiment assumes no CRC collisions and no unrelated reports.
@@ -30,6 +31,29 @@ struct Ibex {
 };
 int main()
 {
+	// A 54-byte input plus a 15-byte status, two 6-byte reports and
+	// a 13-byte record (with their TLV headers) exceeds the old limit.
+	int idx = 3;
+	for (auto n : { 54, 15, 6, 6, 13 }) {
+		assert(replyFrame::complete(idx, n, 107));
+		idx += 2 + n;
+	}
+	assert(idx == 107 && idx - 2 <= replyFrame::maximum);
+	assert(!replyFrame::complete(3, 54, 58));
+	assert(!replyFrame::complete(3, 0, 59));
+	for (int end = 3; end <= 130; end++)
+		for (int off = 3; off + 1 < end; off++)
+			for (int len = 0; len < 256; len++)
+				assert(replyFrame::complete(off, len, end) ==
+				       (len > 0 && len <= end - off - 2));
+	// A lost return path does not imply a lost poll. Reusing
+	// the same ID across independent frames would suppress work.
+	Ibex held, separate;
+	for (unsigned i = 0; i < 125; i++) {
+		held.receive(i * 4000, 0, 1, true);
+		separate.receive(i * 4000, i, 1, true);
+	}
+	assert(held.work == 1 && separate.work == 125);
 	Ibex pad;
 	assert(!pad.receive(0, 0, 1, true));
 	assert(!pad.receive(1400, 0, 1, true) && pad.work == 1);

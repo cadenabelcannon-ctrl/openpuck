@@ -110,9 +110,10 @@ static void observeRadio(uint8_t, uint8_t, bool, bool, uint32_t)
 #include "dispatch.inc"
 #undef firmwareMicros
 
-static void testSwitchSession()
+static void testSwitchSession(bool timing)
 {
 	pollEngineReset();
+	policy.flags = timing ? spectrum::Timing : 0;
 	ms = 5000;
 	at(5000000);
 	g_slot[0].used = g_slot[1].used = g_slot[2].used = true;
@@ -133,7 +134,13 @@ static void testSwitchSession()
 			adaptive::engine().hunt.begin(0, 52, 8);
 		if (n == 1800)
 			policy.flags = spectrum::Timing;
-		at(n ? target - 1750 : target - 24);
+		if (!n)
+			at(target - 24);
+		else {
+			assert((int32_t)(target - us) >= 24);
+			if ((int32_t)(target - us) > 1750)
+				at(target - 1750);
+		}
 		// After 250 silent periods (1 s) scanning resumes.
 		expectedSlot = n < 2	 ? n :
 			       n < 1249	 ? 2 :
@@ -154,8 +161,10 @@ static void testSwitchSession()
 				event(timer.EVENTS_COMPARE[0]);
 				at(us + 92);
 				end();
-				at(timer.CC[2]);
-				event(timer.EVENTS_COMPARE[2]);
+				const unsigned edge =
+					transport::mailbox.gated ? 3 : 2;
+				at(timer.CC[edge]);
+				event(timer.EVENTS_COMPARE[edge]);
 				event(radio.EVENTS_DISABLED);
 				rfAsyncService();
 				continue;
@@ -177,7 +186,9 @@ static void testSwitchSession()
 				event(timer.EVENTS_COMPARE[0]);
 				at(us + 92);
 				end();
-				at(us + 290);
+				at(us + 120);
+				event(radio.EVENTS_ADDRESS);
+				at(us + 170);
 				rfrx[0] = 0;
 				if (!version && !maps++)
 					rfrx[1] ^= 2;
@@ -201,9 +212,10 @@ static void testSwitchSession()
 				       rfrx[5] == 0x80 && rfrx[6] == 4);
 			}
 			if (attempts == 2) {
+				assert(!transport::mailbox.gated);
 				assert(timer.CC[0] ==
 				       us + 24 +
-					       (n < 1800 ?
+					       (!timing && n < 1800 ?
 							0 :
 							exchange.retryOffset));
 				assert(timer.CC[2] - target < 4000);
@@ -238,7 +250,14 @@ static void testSwitchSession()
 			}
 			if (good &&
 			    !(n >= 1800 && n % 8 == 0 && attempts == 1)) {
-				at(us + 290);
+				at(us + 120);
+				event(radio.EVENTS_ADDRESS);
+				at(us + 170);
+				if (n == 1812 || n == 1813) {
+					at(us + 400);
+					rfrx[0] = n == 1812 ? 128 : 97;
+					rfrx[2] = 0xf1;
+				}
 				if (n >= 400 && n < 501) {
 					assert(attempts == 1 && tuned == 52);
 					rfrx[0] = 0;
@@ -246,8 +265,10 @@ static void testSwitchSession()
 				radio.EVENTS_CRCOK = 1;
 				end();
 			} else {
-				at(timer.CC[2]);
-				event(timer.EVENTS_COMPARE[2]);
+				const unsigned edge =
+					transport::mailbox.gated ? 3 : 2;
+				at(timer.CC[edge]);
+				event(timer.EVENTS_COMPARE[edge]);
 				event(radio.EVENTS_DISABLED);
 			}
 			modelPeer = (peers | probe) ?
@@ -282,7 +303,11 @@ static void testSwitchSession()
 	unsigned rescued = 0;
 	for (auto hits : policy.retry.wins)
 		rescued += hits;
-	assert(rescued == 400);
+	assert(rescued == 400 && policy.retry.large == 2);
+	assert(!policy.retry.lateMask && policy.retry.early > 350 &&
+	       policy.retry.maximum > 0);
+	for (unsigned i = 1; i < 4; i++)
+		assert(policy.retry.wins[i]);
 	assert(counts[POLL_ASYNC] >= 5000 && !counts[0] && !counts[1] &&
 	       !counts[2]);
 	// Early alternate replies split one simulated fade below the burst threshold.
@@ -307,7 +332,9 @@ static void testSwitchSession()
 	event(timer.EVENTS_COMPARE[0]);
 	at(us + 92);
 	end();
-	at(us + 290);
+	at(us + 120);
+	event(radio.EVENTS_ADDRESS);
+	at(us + 170);
 	radio.EVENTS_CRCOK = 1;
 	end();
 	modelPeer = (peers | probe) ? __builtin_ctz(peers | probe) : -1;
@@ -366,7 +393,9 @@ static void testPeers()
 			event(timer.EVENTS_COMPARE[0]);
 			at(us + 92);
 			end();
-			at(us + 290);
+			at(us + 120);
+			event(radio.EVENTS_ADDRESS);
+			at(us + 170);
 			radio.EVENTS_CRCOK = 1;
 			end();
 			auto copy = peerOrder;

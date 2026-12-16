@@ -1061,8 +1061,10 @@ void webusbPoll()
 			}
 			// 0x29: connection quality (0xB5). 0x2A: zero its counters and move log, then reply.
 			else if (op == 0x29 || op == 0x2A) {
-				if (op == 0x2A)
+				if (op == 0x2A) {
 					linkStatsReset(millis());
+					resetRetryCounts();
+				}
 				webusbBuildStats();
 			} else if ((op == 0x2e || op == 0x2f) &&
 				   !historyReady) {
