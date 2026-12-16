@@ -36,6 +36,8 @@ void swProSaveCfg()
 	// ver 0x02 = [ver][gyroLegacy]. ver 0x01 was [ver][rate][gyroScale x10]; both knobs are gone, so such a
 	// file is simply ignored on load (defaults win) rather than migrated.
 	uint8_t b[2] = { 0x02, g_swGyroLegacy };
+	if (!storageWritable())
+		return;
 	InternalFS.remove(SWPRO_CFG_FILE);
 	File f(InternalFS);
 	if (f.open(SWPRO_CFG_FILE, FILE_O_WRITE)) {
@@ -657,6 +659,8 @@ static void saveUserCal(uint8_t slot)
 {
 	char fn[16];
 	swCalFileName(slot, fn);
+	if (!storageWritable())
+		return;
 	InternalFS.remove(fn);
 	File f(InternalFS);
 	if (f.open(fn, FILE_O_WRITE)) {

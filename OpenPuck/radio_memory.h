@@ -98,3 +98,7 @@ void radioStartSafety();
 void radioBeat(uint8_t stage, uint8_t slot, uint8_t channel, bool input);
 void radioBootInfo(uint8_t *out);
 bool readSession(uint8_t age, uint8_t *out);
+uint8_t sessionSaveState();
+uint8_t sessionVolumeState();
+const uint8_t *recoveredSession();
+bool captureSession(uint8_t *out, uint8_t slot, uint8_t channel);

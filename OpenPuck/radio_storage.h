@@ -32,19 +32,33 @@ void cfgExtWrite(uint8_t key, uint8_t v)
 	if (p)
 		*p = v;
 }
-static bool atomicFile(const char *path, const void *data, size_t len)
+// Adafruit LittleFS v1 can lose the rename target when an append
+// splits a 128-byte directory block. Use its file-level copy-on-write
+// instead. FILE_O_WRITE opens at EOF and close() hides sync errors.
+static bool writeVerified(const char *path, const void *data, size_t len)
 {
-	const char tmp[] = "/radio.tmp";
-	InternalFS.remove(tmp);
-	File f(InternalFS);
-	if (!f.open(tmp, FILE_O_WRITE))
+	if (!storageWritable())
 		return false;
-	size_t n = f.write((const uint8_t *)data, len);
+	const auto *src = static_cast<const uint8_t *>(data);
+	File f(InternalFS);
+	if (!f.open(path, FILE_O_WRITE))
+		return false;
+	bool ok = f.seek(0) && f.write(src, len) == len;
+	if (ok && f.size() > len)
+		ok = f.truncate(len);
 	f.close();
-	if (n == len && InternalFS.rename(tmp, path))
-		return true;
-	InternalFS.remove(tmp);
-	return false;
+	if (!ok || !f.open(path, FILE_O_READ))
+		return false;
+	uint8_t buf[64];
+	ok = f.size() == len;
+	while (ok && len) {
+		const size_t n = len < sizeof buf ? len : sizeof buf;
+		ok = f.read(buf, n) == (int)n && !memcmp(buf, src, n);
+		src += n;
+		len -= n;
+	}
+	f.close();
+	return ok;
 }
 RadioMemory radioMemory;
 static const char radioFile[] = "/learn.bin";
@@ -55,7 +69,7 @@ bool radioImport(const RadioMemory &in)
 	auto copy = in;
 	copy.provisional = 1;
 	copy.seal();
-	if (!atomicFile(radioFile, &copy, sizeof copy))
+	if (!writeVerified(radioFile, &copy, sizeof copy))
 		return false;
 	radioMemory = copy;
 	return true;
@@ -103,13 +117,13 @@ void radioBoot()
 		faultLog[3] = prior.slot;
 		faultLog[4] = prior.channel;
 		faultLog[5] = prior.reason;
-		atomicFile(path, faultLog, sizeof faultLog);
+		writeVerified(path, faultLog, sizeof faultLog);
 	} else if (f.open(path, FILE_O_READ)) {
 		if (f.read(faultLog, sizeof faultLog) != sizeof faultLog)
 			memset(faultLog, 0, sizeof faultLog);
 		f.close();
 	}
-	if (f.open(marker, FILE_O_READ)) {
+	if (storageWritable() && f.open(marker, FILE_O_READ)) {
 		f.read(&diskReason, 1);
 		f.close();
 		InternalFS.remove(marker);
@@ -149,6 +163,8 @@ void radioBootInfo(uint8_t *out)
 }
 static void bootSafetyTask(bool shutdown)
 {
+	if (!storageWritable())
+		return;
 	auto &sched = transport::scheduler();
 	if (!sched.rescue || g_usbMode != MODE_SW_PRO ||
 	    pollMode(settings.engine) != POLL_ASYNC) {
@@ -176,7 +192,7 @@ static void bootSafetyTask(bool shutdown)
 		   (sched.tripped ||
 		    (!freshSeen && !panelOpen && current.polls >= 2500))) {
 		uint8_t why = sched.tripped ? 6 : 5;
-		armedForBoot = atomicFile(marker, &why, 1);
+		armedForBoot = writeVerified(marker, &why, 1);
 	}
 }
 void radioStartSafety()
@@ -214,48 +230,80 @@ bool readSession(uint8_t age, uint8_t *out)
 }
 static uint8_t pendingSession[LS_RECORD_LEN];
 static uint32_t shutdownMs;
+static uint8_t attempts;
 static bool sessionPending;
+enum class SaveState : uint8_t {
+	None,
+	Waiting,
+	Retrying,
+	Failed,
+	Verified,
+	HistoryFailed
+};
+static SaveState saveState;
+uint8_t sessionSaveState()
+{
+	return static_cast<uint8_t>(saveState);
+}
+
+bool captureSession(uint8_t *out, uint8_t slot, uint8_t channel)
+{
+	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
+		return false;
+	linkStatsSnapshot(out, slot, channel,
+			  cfgExtRead(CFG_EXT_HITCH_MOVES) != 0);
+	linkStatsTrace(out + LS_SNAPSHOT_LEN, slot);
+	link5Report(out + LS_V6_LEN);
+	transport::report(out + LS_V7_LEN, slot);
+	out[0] = 8;
+	out[3] |= pollEngineStatus() << 1;
+	return true;
+}
 
 void queueSwitchSummary(uint8_t slot, uint8_t channel)
 {
-	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
+	if (!captureSession(pendingSession, slot, channel))
 		return;
-	linkStatsSnapshot(pendingSession, slot, channel,
-			  cfgExtRead(CFG_EXT_HITCH_MOVES) != 0);
-	linkStatsTrace(pendingSession + LS_SNAPSHOT_LEN, slot);
-	link5Report(pendingSession + LS_V6_LEN);
-	transport::report(pendingSession + LS_V7_LEN, slot);
-	pendingSession[0] = 8;
-	pendingSession[3] |= pollEngineStatus() << 1;
 	shutdownMs = millis();
+	attempts = 0;
 	sessionPending = true;
+	saveState = SaveState::Waiting;
 }
 
 static void saveSwitchSummary()
 {
-	const uint32_t age = millis() - shutdownMs;
-	if (age >= 5000u) {
-		sessionPending = false;
+	// Keep the snapshot until all controllers are quiet, even if
+	// another controller continues playing past the shutdown window.
+	if (!sessionPending || millis() - shutdownMs < 1000u ||
+	    anySlotLinkUp() || !inputIdleQuiet())
 		return;
-	}
-	if (age < 1000u || anySlotLinkUp() || !inputIdleQuiet())
-		return;
-	sessionPending = false;
 	static Archive next;
-	if (g_lastSession[0]) {
+	const bool rotate = g_lastSession[0] != 0;
+	if (rotate) {
 		memcpy(next.data[1], archive.data[0], 3 * LS_RECORD_LEN);
 		memcpy(next.data[0], g_lastSession, LS_RECORD_LEN);
 		next.checksum = radioCrc(next.data, sizeof next.data);
-		if (!atomicFile(archiveFile, &next, sizeof next))
-			return;
 	}
-	if (atomicFile(sessionFile, pendingSession, LS_RECORD_LEN)) {
-		if (g_lastSession[0])
+
+	// A full archive must never prevent saving the newest run.
+	if (!writeVerified(sessionFile, pendingSession, LS_RECORD_LEN)) {
+		sessionPending = ++attempts < 3;
+		shutdownMs = millis();
+		saveState = sessionPending ? SaveState::Retrying :
+					     SaveState::Failed;
+		return;
+	}
+	sessionPending = false;
+	memcpy(g_lastSession, pendingSession, LS_RECORD_LEN);
+	saveState = SaveState::Verified;
+	if (rotate) {
+		if (writeVerified(archiveFile, &next, sizeof next))
 			archive = next;
-		memcpy(g_lastSession, pendingSession, LS_RECORD_LEN);
-		RadioMemory saved;
-		radioExport(saved);
-		if (atomicFile(radioFile, &saved, sizeof saved))
-			radioMemory = saved;
+		else
+			saveState = SaveState::HistoryFailed;
 	}
+	RadioMemory saved;
+	radioExport(saved);
+	if (writeVerified(radioFile, &saved, sizeof saved))
+		radioMemory = saved;
 }

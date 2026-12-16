@@ -9,6 +9,13 @@
 #include "link_stats.h"
 #include "fault_diag.h"
 
+bool storageWritable()
+{
+	return true;
+}
+#ifdef WITH_LITTLEFS
+#include "littlefs_fixture.h"
+#else
 using Bytes = std::vector<uint8_t>;
 enum { FILE_O_READ, FILE_O_WRITE, NSLOT = 4 };
 struct Store {
@@ -17,43 +24,60 @@ struct Store {
 	{
 		files.erase(p);
 	}
-	bool rename(std::string p, std::string dest)
-	{
-		files[dest] = files.at(p);
-		remove(p);
-		return true;
-	}
 } InternalFS;
-static bool shortWrite, online, playing;
-#define INPUT_IDLE_QUIET_MS 2000u
+static bool shortWrite, failArchive, wrongData;
 struct File {
 	std::string path;
+	size_t pos = 0;
 	explicit File(Store &)
 	{
 	}
 	bool open(std::string p, int mode)
 	{
 		path = p;
+		pos = 0;
+		if (mode == FILE_O_WRITE && failArchive && p == "/previous.bin")
+			return false;
 		return mode == FILE_O_WRITE || InternalFS.files.count(p);
+	}
+	bool seek(size_t n)
+	{
+		pos = n;
+		return true;
+	}
+	size_t size()
+	{
+		return InternalFS.files[path].size();
+	}
+	bool truncate(size_t n)
+	{
+		InternalFS.files[path].resize(n);
+		return true;
 	}
 	size_t write(const uint8_t *p, size_t n)
 	{
 		if (shortWrite)
-			n--;
+			return 0;
 		InternalFS.files[path] = Bytes(p, p + n);
 		return n;
 	}
-	size_t read(void *p, size_t n)
+	int read(void *p, size_t n)
 	{
 		auto &v = InternalFS.files.at(path);
-		n = std::min(n, v.size());
-		memcpy(p, v.data(), n);
+		n = std::min(n, v.size() - pos);
+		memcpy(p, v.data() + pos, n);
+		pos += n;
+		if (wrongData && n)
+			static_cast<uint8_t *>(p)[0] ^= 1;
 		return n;
 	}
 	void close()
 	{
 	}
 };
+#endif
+#define INPUT_IDLE_QUIET_MS 2000u
+static bool online, playing;
 static uint8_t reason = RR_POWERON;
 uint8_t faultDiagReason()
 {
@@ -102,6 +126,10 @@ void radioExport(RadioMemory &m)
 }
 #include "radio_storage.h"
 
+#ifdef WITH_LITTLEFS
+#include "session_volume.h"
+#include "littlefs_replay.h"
+#else
 int main()
 {
 	auto &s = transport::scheduler();
@@ -208,5 +236,33 @@ int main()
 	assert(readSession(0, buf) && buf[2] == 59 &&
 	       InternalFS.files.at(sessionFile)[2] == 59);
 	assert(readSession(1, buf) && buf[2] == 58);
+	assert(saveState == SaveState::Retrying);
+	shortWrite = false;
+	now += 1100;
+	saveSwitchSummary();
+	assert(saveState == SaveState::Verified && g_lastSession[2] == 80);
+	online = true;
+	queueSwitchSummary(0, 42);
+	now += 9000;
+	saveSwitchSummary();
+	assert(sessionPending && saveState == SaveState::Waiting);
+	online = false;
+	failArchive = true;
+	saveSwitchSummary();
+	assert(saveState == SaveState::HistoryFailed && g_lastSession[2] == 42);
+	assert(InternalFS.files.at(sessionFile)[2] == 42);
+	failArchive = false;
+	wrongData = true;
+	queueSwitchSummary(0, 18);
+	for (unsigned t = 0; t < 3; t++) {
+		now += 1200;
+		saveSwitchSummary();
+	}
+	assert(!sessionPending && saveState == SaveState::Failed &&
+	       g_lastSession[2] == 42);
+	wrongData = false;
+	assert(captureSession(buf, 0, 70) && buf[2] == 70 &&
+	       g_lastSession[2] == 42);
 	puts("Five sessions, boot rescue, panel exclusion, reset retention and interrupted clone passed");
 }
+#endif

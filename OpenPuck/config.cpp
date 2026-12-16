@@ -128,6 +128,21 @@ struct Cfg {
 // tail field treats as "unset" and replaces with its default.
 #define CFG_LEN_MIN (offsetof(struct Cfg, chordDpad))
 
+#include "session_volume.h"
+
+bool storageWritable()
+{
+	return sessionVolume::state != sessionVolume::ReadOnly;
+}
+const uint8_t *recoveredSession()
+{
+	return sessionVolume::stranded;
+}
+uint8_t sessionVolumeState()
+{
+	return sessionVolume::state;
+}
+
 #include "radio_storage.h"
 static bool s_savePending = false;
 static unsigned long s_savePendingSinceMs = 0;
@@ -193,13 +208,16 @@ void saveCfg()
 		c.padStick[i][0] = g_padStickCfg[i][0];
 		c.padStick[i][1] = g_padStickCfg[i][1];
 	}
-	atomicFile(CFG_FILE, &c, sizeof c);
+	writeVerified(CFG_FILE, &c, sizeof c);
 	// keep the paddle-profile file in step with every config save (mode switch, panel edit, deferred save)
 	paddleProfilesSaveIfDirty();
 }
 
 void loadCfg()
 {
+	InternalFS._lockFS();
+	sessionVolume::inspect(InternalFS._getFS());
+	InternalFS._unlockFS();
 	File summary(InternalFS);
 	if (summary.open(sessionFile, FILE_O_READ)) {
 		const int n = summary.read(g_lastSession, LS_RECORD_LEN);

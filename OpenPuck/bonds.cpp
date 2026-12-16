@@ -1,3 +1,4 @@
+#include "config.h"
 #include "bonds.h"
 #include <Adafruit_LittleFS.h>
 #include <InternalFileSystem.h>
@@ -20,6 +21,8 @@ bool recEmpty(const uint8_t *r)
 
 void saveBonds()
 {
+	if (!storageWritable())
+		return;
 	InternalFS.remove(BOND_FILE);
 	File f(InternalFS);
 	if (f.open(BOND_FILE, FILE_O_WRITE)) {

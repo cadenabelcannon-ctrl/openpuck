@@ -569,9 +569,15 @@
           <p class="note"><span id="l6Old">All modes use the packet ID fix. B switches to listening in hardware. C adds a 4 ms timer and puts input before rumble. B and C require one saved pairing and a live Switch Pro link. </span><span id="lsRecoveryNote"></span></p>
         </div>
         </details>
+ <div class="row" style="margin-top:16px;flex-wrap:wrap">
+   <button id="copyLiveRun">Copy current run</button>
+   <span class="note" style="margin:0;flex:1;min-width:180px" id="liveRunHint">Selected controller since boot or reset.</span>
+ </div>
+ <textarea id="liveRunText" class="hide" rows="6" readonly style="width:100%;margin-top:8px" aria-label="Current run for manual copying"></textarea>
  <div class="colhead" style="margin-top:18px">Saved Switch sessions</div>
+ <p id="saveResult" class="note" role="status"></p>
  <div class="row hide" id="archive7"><label for="age7">Session</label><select id="age7">
- <option value="0">Latest</option><option value="1">Previous</option><option value="2">Third newest</option><option value="3">Fourth newest</option><option value="4">Fifth newest</option></select>
+ <option value="0">Latest</option><option value="1">Previous</option><option value="2">Third newest</option><option value="3">Fourth newest</option><option value="4">Fifth newest</option><option id="recovered7" value="11" hidden disabled>Recovered snapshot</option></select>
  <span class="note" id="historyStatus" role="status"></span></div>
         <div id="lsSession">
           <div id="lsActual" class="hide" style="font-weight:650;margin-top:10px;padding:10px 14px;border-radius:8px;background:var(--bg);border-left:3px solid currentColor"></div>
@@ -590,7 +596,7 @@
           <button id="lsCopySession" class="hide">Copy session</button>
         </div>
         <p id="lsImportStatus" class="note" role="status"></p>
-        <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Wait 5 seconds with the puck powered and all controllers off before unplugging. This saves the totals since boot or reset for the controller that requested shutdown.</p>
+        <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Keep the puck powered with all controllers off for at least 10 seconds. On a computer, wait for save confirmation before unplugging. The session covers the controller that requested shutdown since boot or reset.</p>
         <details class="more"><summary>How to read the counts</summary>
           <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Link4 counts individual D requests, including retries, during play and the first second of a fade. A timeout means no packet completed. CRC failures mean a packet failed its integrity check. Signal readings are smoothed and only available on reception. Long gaps are separate from freeze episodes. Link3 and Link4 measure the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
         </details>
@@ -1604,7 +1610,7 @@ async function openDevice(d){
     // firmware-update gate depends on. So we never send 0x11 until a status blob proves the puck speaks v16.
     lizardLoaded=false;
     $("#lsDetail").classList.add("hide");
-    opkCaps=0; profData=null; profEt=-1; profBuiltEt=-1; lsData=null; selectedHistory=latest7=null;quickSeen=false;$("#age7").value="0";$("#historyStatus").textContent="";$("#advanced7").open=true; lsSlot=-1; lsHist=[]; lsPrev=null; pollTick=0;
+    opkCaps=0; profData=null; profEt=-1; profBuiltEt=-1; lsData=null; selectedHistory=latest7=null;$("#liveRunText").value="";$("#liveRunText").classList.add("hide");quickSeen=false;$("#age7").value="0";$("#historyStatus").textContent="";$("#advanced7").open=true; lsSlot=-1; lsHist=[]; lsPrev=null; pollTick=0;
     startPolling();
     // GitHub releases are PUCK firmware; skip the fetch for a dongle (it flashes via the local-file card).
     if(!isDongle) loadReleases(false); // background, cached: feeds the update-available notice + pre-warms the update tab
@@ -2851,7 +2857,9 @@ async function readLinkStats(archived=null){
  }
  if(op===0x2d)return archived.slice(362,602);
  };
-  const d=parseStats(await request(0x29,0xb5,110));
+  const frame=await request(0x29,0xb5,110);
+  const sessionHeader=frame?.slice(230,252);
+  const d=parseStats(frame);
   if(d?.saved?.engine!=null){
     const f=await request(0x2b,0xb6,88);
     d.saved.trace=traceText(f,d.saved.independent && (d.saved.engine&3)===3);
@@ -2877,12 +2885,38 @@ async function readLinkStats(archived=null){
     }
     d.saved.trace=(d.saved.l6?.summary||"Link6 timeline unavailable. Reconnect and copy again.")+"\n"+(d.saved.trace||"").replaceAll("Link5 · ","Link6 · ");
   }
+  if(!archived && d?.l6?.boot){
+    try{
+      const r=await archivePacket(6,0);
+      if(r[0]===1){
+        d.save={state:r[1],mode:r[2],volume:r[25],recovered:r[26]===1};
+        // A shutdown can commit between the first counter read and the
+        // last detail packet. Let the next poll read a consistent record.
+        const first=r.slice(3,25);
+        if(first.some((n,i)=>n!==sessionHeader[i]))return null;
+      }
+    }catch(e){ d.saveUnreadable=true; }
+  }
   return d;
 }
 function gapText(total,g){
   const missed=Math.max(0,total-g.hop-g.late-g.stale);
   return ["Missed replies "+missed, "Stale replies "+g.stale, "Polling pauses "+g.late,
     "Channel changes "+g.hop, "Long gaps (≥2.5 s) "+g.long].join(" · ");
+}
+function saveDescription(d){
+ const r=d.save;
+ if(d.saveUnreadable)return "Save status unavailable. Reconnect to check.";
+ if(!r)return "This firmware cannot confirm saves. Check the duration before copying.";
+ if(r.volume===2)return "Storage is read-only. Export a backup and copy the current run before unplugging.";
+ const messages=["No shutdown save this boot. Latest shows the last stored run.",
+   "Save pending. Leave the puck powered with all controllers off.",
+   "Retrying the write. Keep the puck powered.",
+   "Save failed. Copy the current run before unplugging.",
+   "Saved and verified this boot.",
+   "Latest saved and verified. Older history could not be updated."];
+ const text=r.mode===4?(messages[r.state]||"Unknown save status."):"Shutdown saves require Switch Pro + gyro.";
+ return (r.recovered?"A stranded record was found. Choose Recovered snapshot and copy it before unplugging. ":r.volume===1?"Recovered a damaged session directory. ":"")+text;
 }
 function showLinkDetails(d,s){
   $("#lsDetail").classList.toggle("hide",!d.extended);
@@ -2935,7 +2969,14 @@ function showLinkDetails(d,s){
  $("#l5Hint").textContent="Use Normal for everyday play. The scan covers 14 channels during startup.";
  $("#l6State").textContent=rStatus(d.l6);
  }
- const saved=d.saved;
+   $("#recovered7").hidden=$("#recovered7").disabled=!d.save?.recovered;
+  const save=$("#saveResult");
+  save.textContent=saveDescription(d);
+  save.style.color=d.save?.volume===2 || d.saveUnreadable || [1,2,3,5].includes(d.save?.state)?"#f6bd65":
+   d.save?.state===4?"var(--acc)":"";
+  $("#copyLiveRun").disabled=!s.totConn;
+  $("#liveRunHint").textContent=d.save?.mode===4?"Selected controller since boot or reset, including freeze details.":"Live counters only. Full details require Switch Pro + gyro and firmware 0.10.2 or later.";
+  const saved=d.saved;
   const actual=$("#lsActual"), counts=saved?.cycles, total=counts?.reduce((a,b)=>a+b,0)||0;
   actual.classList.toggle("hide",!total);
   actual.textContent="";
@@ -2969,9 +3010,39 @@ function showLinkDetails(d,s){
   $("#lsCopySession").classList.toggle("hide",!saved);
   updateSwitchImport(saved);
 }
+function liveText(d,k,run,build){
+ const s=d.slots[k];
+ const lines=["Current run · "+build+" · Controller "+(k+1)+" · "+(run?.seconds??s.totConn)+" s connected · Ch "+(run?.ch??d.ch),
+   "Stutters "+(run?.st??s.totSt)+" · Freezes "+(run?.fz??s.totFz)+" · Longest gap "+(run?.worst??s.totWorst)+" ms"];
+ if(run?.gaps||s.gaps)lines.push(gapText(run?.st??s.totSt,run?.gaps??s.gaps));
+ lines.push(saveDescription(d),run?.trace||"Live counters only. No detailed timeline retrieved.");
+ return lines.join("\n");
+}
+$("#copyLiveRun").onclick=async()=>{
+ const d=lsData,k=lsSlot,b=$("#copyLiveRun"),box=$("#liveRunText");
+ if(!d?.slots[k]?.totConn || !dev)return;
+ b.disabled=true;
+ box.classList.add("hide");
+ try{
+  const run=d.save?.mode===4?await xchg(async()=>{
+    const raw=new Uint8Array(624);
+    for(let i=0;i<3;i++)raw.set(await archivePacket(7+k,i),208*i);
+    if(raw[0]!==8 || raw[1]!==k)return null;
+    return (await readLinkStats(raw))?.saved;
+  }):null;
+  const text=liveText(d,k,run,$("#stBuild").textContent);
+  try{
+    await navigator.clipboard.writeText(text);
+    toast(run?"Current run copied":"Live counters copied");
+  }catch(e){
+    box.value=text;box.classList.remove("hide");box.select();
+    toast("Copy the selected text",true);
+  }
+ }finally{ b.disabled=false; }
+};
 $("#lsCopySession").onclick=async()=>{
   try{
-    await navigator.clipboard.writeText([$("#lsActual"),$("#lsSavedInfo"),$("#lsSavedGaps"),$("#lsTrace")].map(e=>e.textContent).filter(Boolean).join("\n"));
+    await navigator.clipboard.writeText(["Stored session · "+$("#age7").selectedOptions[0].textContent,...[$("#lsActual"),$("#lsSavedInfo"),$("#lsSavedGaps"),$("#lsTrace")].map(e=>e.textContent)].filter(Boolean).join("\n"));
     toast("Session copied");
   }catch(e){ toast("Select and copy the session text instead",true); }
 };
@@ -3062,7 +3133,7 @@ $("#age7").onchange=async()=>{
  return (await readLinkStats(raw))?.saved;
  });
  if(!saved)throw Error("No record available. Showing latest.");
- selectedHistory=saved;info.textContent="Archived session";
+ selectedHistory=saved;info.textContent=age===11?"Recovered from an incomplete save. Verify the duration.":"Archived session";
  }catch(e){sel.value="0";selectedHistory=null;info.textContent=e.message;}
  finally{sel.disabled=false;if(lsData)applyStats(lsData);}
 };

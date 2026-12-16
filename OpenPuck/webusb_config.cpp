@@ -636,8 +636,34 @@ static void handleArchive(const uint8_t *buf)
 	uint8_t id = buf[1], part = buf[2];
 	historyFrame[2] = id;
 	historyFrame[3] = part;
-	if (buf[0] == 0x2e && id < 5 && part < 3) {
-		if (readSession(id, session)) {
+	// Read-only session extension. Legacy firmware replies with zeros.
+	// Latch each record once so a flash commit between chunks cannot
+	// splice the start of one run onto the end of another.
+	static uint8_t latched = 255;
+	const bool live = id >= 7 && id < 7 + NSLOT;
+	if (buf[0] == 0x2e && id == 6) {
+		out[0] = 1;
+		out[1] = sessionSaveState();
+		out[2] = g_usbMode;
+		memcpy(out + 3, g_lastSession, LS_SNAPSHOT_LEN);
+		out[25] = sessionVolumeState();
+		out[26] = recoveredSession()[0] == 8;
+	} else if (buf[0] == 0x2e && id == 11 && part < 3 &&
+		   recoveredSession()[0] == 8) {
+		unsigned base = part * 208u;
+		memcpy(out, recoveredSession() + base,
+		       part == 2 ? LS_RECORD_LEN - base : 208);
+	} else if (buf[0] == 0x2e && (id < 5 || live) && part < 3) {
+		if (!part) {
+			LinkStatsPolicy policy = {};
+			if (live)
+				rfHitchPolicyState(&policy);
+			const bool ok = live ? captureSession(session, id - 7,
+							      policy.channel) :
+					       readSession(id, session);
+			latched = ok ? id : 255;
+		}
+		if (latched == id) {
 			unsigned base = part * 208u;
 			memcpy(out, session + base,
 			       LS_RECORD_LEN - base < 208 ?

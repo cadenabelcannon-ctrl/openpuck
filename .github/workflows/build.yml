@@ -54,7 +54,10 @@ jobs:
           arduino-cli config init --overwrite
           arduino-cli config set board_manager.additional_urls https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
           arduino-cli core update-index
-          arduino-cli core install adafruit:nrf52
+          arduino-cli core install adafruit:nrf52@1.7.0
+
+      - name: Test session storage against the board LittleFS implementation
+        run: bash tests/littlefs.sh
 
       - name: Resolve build version
         id: build_version

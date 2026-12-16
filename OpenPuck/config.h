@@ -245,6 +245,7 @@ void queueSwitchSummary(uint8_t slot, uint8_t channel);
 uint8_t cfgExtRead(uint8_t index);
 void cfgExtWrite(uint8_t index, uint8_t value);
 
+bool storageWritable();
 void loadCfg();
 void saveCfg();
 // Save once nobody is actively playing (input_idle.h): flash writes stall the radio, so saves that happen on
