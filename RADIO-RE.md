@@ -123,3 +123,61 @@ The Steam macOS client manifest 1797451042 lists the hardware archive with suffi
 Start with Normal and Auto on one controller. Check live input near the computer, then play in the usual location with rumble enabled. Save with Steam + Y and copy the latest session. Check D share, hardware faults, gated attempts, early closes, timing veto, long F1 count and freezes per connected minute. An early close means no address at the cutoff. It cannot prove that a later reply would have been absent. The millisecond saved at the cutoff is time available for scheduling. Actual retry time may be earlier or later than Link11.
 
 For a comparison, switch off Reply timing in Advanced radio settings with controllers off. This retains the wider payload support but uses full waits and immediate retries. Repeat on, off, off, on at matched placement and duration. This tests timing as a bundle. The Link11 rollback is the prior algorithm. No controller firmware version, field performance gain or cause of the original loss has been established by these static and host tests.
+
+## 0.15.1 · Testing home-channel CRC errors
+
+**Observed in the earlier export.** The last eight listed stalls had a CRC
+failure 2–16 ms after the preceding input. The −79 to −82 dBm values describe
+the preceding successful receptions. There is no paired signal measurement
+for the damaged frames in that export. Eight recent stalls are a sample
+from one part of the run.
+
+**Hypothesis.** Some losses are short bursts of damaged replies on home.
+In that case, visiting backup channels may delay recovery. An address match
+with a failed CRC provides weak evidence of contact. It cannot authenticate
+the sender, establish the direction of every loss or predict the next channel.
+Misleading signals may postpone a useful backup visit.
+
+**Test.** With controllers off, select Normal, Auto channel and Home CRC
+hold → Compare. Replug, use one controller, and keep position and game fixed.
+End with Steam + Y for two seconds and keep power for ten seconds. Check
+Sessions → Latest for duration and D poll share. Download the report.
+Repeat on different runs. Leave Reply timing unchanged.
+
+- On clears only the search clock when an eligible private E3 on home ends
+  in CRCERROR. The map must be confirmed and the solo search available.
+  Discovery, handoff, reconciliation, relays and alternate channels cannot
+  supply this hint. The error still counts, input still expires and ordinary
+  retries remain possible. Off retains the previous search policy.
+- Compare starts with On. Each controller alternates on completed episodes.
+  The first eligible error starts the clock and the next fresh input stops
+  it. Repeated errors stay in the same arm. The export reports episodes
+  lasting at least 100 ms over completed episodes in each arm. A still-open
+  episode is excluded. Changing mode clears comparison counts on the next
+  observation. Use a fresh boot for consistent run totals.
+- Compare the two fractions with their denominators. They measure time
+  **after the first eligible error**, unlike the overall freeze counter
+  measured from the preceding input. Search resets count clears of a pending,
+  unexpired miss clock, including before the first alternate visit. They do
+  not count prevented visits. Alternation cannot eliminate effects from
+  changing channels or clustered fades.
+- The signal table counts CRC errors over all sampled D poll and retry
+  receptions in each band, across channels and arms. It follows the same
+  activity filter as D attempt totals. It excludes timeouts, absent readings
+  and sentinel magnitudes. A higher fraction at low signal supports a
+  reception-margin hypothesis. Strong readings can include interference.
+  Neither pattern proves a cause or indicates which frames were truncated.
+
+**Cost and compatibility.** The code clears RSSIEND before arming and reads
+the completed sample before release. Aggregation runs outside the interrupt
+with fixed memory, no extra sampling windows, flash operations or USB reads.
+Measure actual scheduling cost on the board using late starts, hardware
+faults and USB gaps. Archive size, three full timelines and settings size
+are unchanged. Tag 10 replaces tags 6 and 7. It packs 18 bytes of migration
+counters, three 24-bit received/error pairs and ten bytes of policy results.
+Narrowed migration counters display 255+ or 65535+ at saturation. Signal
+bands stop after 16,777,215 samples each. Comparison totals stop at 65,535
+per arm, and resets saturate at 16,383. The updated panel decodes older
+records. The per-board setting uses reserved byte 0 (C0 off, C1 on, C2
+compare, otherwise on). Archive status bytes 30–31 advertise support and
+mode. Write ID 13 uses the existing idle-only settings path.

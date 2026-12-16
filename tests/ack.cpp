@@ -31,6 +31,23 @@ struct Ibex {
 };
 int main()
 {
+	transport::Evidence e;
+	for (uint8_t db : { 0, 64, 65, 74, 75, 127 })
+		e.sample(db, true);
+	assert(e.bad[0] == 1 && e.bad[1] == 2 && e.bad[2] == 1);
+	e.sample(75, false);
+	assert(e.received[2] == 2 && e.bad[2] == 1);
+	assert(e.observe(2, 0xfffffff0, true, false, true));
+	assert(e.observe(2, 1, true, false, false));
+	assert(!e.observe(2, 84, false, true, false));
+	assert(e.resets == 1 && e.finished[1] == 1 && e.delayed[1] == 1);
+	assert(!e.observe(2, 85, true, false, true));
+	assert(!e.observe(2, 90, true, false, true));
+	assert(!e.observe(2, 95, false, true, false));
+	assert(e.finished[0] == 1 && !e.delayed[0]);
+	assert(e.observe(2, 100, true, false, false));
+	assert(!e.observe(0, 105, true, false, true) && !e.finished[0]);
+	assert(e.observe(1, 106, true, false, true));
 	// A 54-byte input plus a 15-byte status, two 6-byte reports and
 	// a 13-byte record (with their TLV headers) exceeds the old limit.
 	int idx = 3;

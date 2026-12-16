@@ -257,11 +257,24 @@ void rfAsyncService()
 					(rfrx[2] == 0xf1 || rfrx[2] == 0xf3));
 	const bool alternate = !relay && c.physical != c.channel;
 	auto &engine = adaptive::engine();
+	// Private E3 only. An address match is a hint for the search clock,
+	// never a valid ACK, input, migration confirmation or link refresh.
+	const bool badHome = r.reply == POLL_BAD_CRC && c.opcode == 0xe3 &&
+			     !relay && !alternate && !c.reconciling &&
+			     previousReply && !g_slotPoweredOff[k] && !peers &&
+			     !probe && c.stage != ExchangeStage::Peer &&
+			     !g_channelLock && !g_rfChGroupActive &&
+			     g_rfChHandoffState == RF_CH_IDLE &&
+			     timeline.ready && timeline.home == c.channel &&
+			     !engine.hunt.active();
+	const bool hold = timeline.evidence.observe(
+		crcPolicy(), millis(), badHome, updated,
+		engine.search[k].missing && !engine.search[k].expired);
 	if (relay && (updated || accepted))
 		engine.search[k].clear();
 	if (!relay) {
 		engine.search[k].observed(c.channel, r.launchUs,
-					  updated || accepted);
+					  updated || accepted || hold);
 		if (c.reconciling) {
 			if (c.stage == ExchangeStage::Retry)
 				++timeline.moves.probes;
@@ -307,7 +320,7 @@ void rfAsyncService()
 			  millis() - g_connReplyMs[k] < 300u;
 	link4Attempt(k, c.channel, r.reply == POLL_MISS,
 		     r.reply == POLL_BAD_CRC, c.stage == ExchangeStage::Retry,
-		     g_rfHopInputReportSeq[k] != seq, millis());
+		     g_rfHopInputReportSeq[k] != seq, millis(), r.rssi);
 	if (!empty && c.stage == ExchangeStage::Retry && !alternate &&
 	    !c.firstBackup && !c.reconciling)
 		policy.retry.observe(c.retryOffset / 500u,

@@ -134,7 +134,7 @@ void linkStatsUsbQueued(uint8_t slot, uint32_t now)
 // Count physical E3 attempts separately from logical poll cycles.
 // Ignore searches for powered-off controllers and relay traffic.
 void link4Attempt(uint8_t slot, uint8_t ch, bool timeout, bool crc, bool retry,
-		  bool fresh, uint32_t now)
+		  bool fresh, uint32_t now, uint8_t rssi)
 {
 	if (slot >= NSLOT)
 		return;
@@ -144,6 +144,8 @@ void link4Attempt(uint8_t slot, uint8_t ch, bool timeout, bool crc, bool retry,
 	s.attempts++;
 	s.timeouts += timeout;
 	s.crc += crc;
+	if (!timeout)
+		transport::stats().slot[slot].evidence.sample(rssi, crc);
 	s.retries += retry;
 	s.saves += retry && fresh;
 	if (fresh) {

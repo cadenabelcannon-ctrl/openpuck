@@ -139,6 +139,10 @@ bool saveCfg()
 int main()
 {
 	static_assert(sizeof(RadioSettings) == 20, "settings layout");
+	assert(crcPolicy() == 1 && !setCrcPolicy(3));
+	assert(setCrcPolicy(2) && crcPolicy() == 2);
+	assert(setCrcPolicy(0) && crcPolicy() == 0);
+	assert(setCrcPolicy(1));
 	settings.lockChannel = 255;
 	assert(!configuredChannelLock() && !setChannelLock(2) &&
 	       !setChannelLock(79));
@@ -163,7 +167,8 @@ int main()
 	assert(setChannelLock(80) && configuredChannelLock() == 80);
 	uint8_t run[LS_RECORD_LEN] = {};
 	auto &t = transport::stats().slot[0];
-	assert(captureSession(run, 0, 74) && run[LS_V7_LEN + 167] == (74 | 128));
+	assert(captureSession(run, 0, 74) &&
+	       run[LS_V7_LEN + 167] == (74 | 128));
 	t.observe(74);
 	t.count = 8;
 	assert(captureSession(run, 0, 74) && run[LS_RECORD_LEN - 3] == 3 &&

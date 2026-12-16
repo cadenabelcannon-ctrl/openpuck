@@ -306,13 +306,16 @@ static void addressTests()
 				       r.reply == POLL_MISS && !r.fault);
 			} else {
 				at(t + 650);
-				if (i == 3)
+				if (i == 3) {
+					radio.EVENTS_RSSIEND = 1;
+					radio.RSSISAMPLE = 81;
 					radio.EVENTS_CRCERROR = 1;
-				else
+				} else
 					radio.EVENTS_CRCOK = 1;
 				end();
 				assert(pollAsyncRead(r) && !r.early &&
 				       !r.fault && r.receivedUs == t + 650);
+				assert(r.rssi == (i == 3 ? 81 : 0));
 				assert(r.measured == (i < 7) &&
 				       r.gated == (i < 7 && i != 5));
 				assert(r.addressUs == (i < 7 ? address : 0));

@@ -249,6 +249,8 @@ bool storageWritable();
 void loadCfg();
 bool saveCfg();
 uint8_t configuredChannelLock();
+uint8_t crcPolicy();
+bool setCrcPolicy(uint8_t mode);
 bool setChannelLock(uint8_t ch);
 // Save once nobody is actively playing (input_idle.h): flash writes stall the radio, so saves that happen on
 // their own during play wait for a quiet moment, or at most CFG_SAVE_MAX_DEFER_MS. Panel/console edits keep

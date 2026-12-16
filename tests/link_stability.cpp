@@ -272,11 +272,13 @@ static void testLink4()
 	g_linkRssi[0] = 70;
 	link4Attempt(0, 80, false, false, false, true, 8);
 	linkStatsPoll(0, true, true, 8, 80, POLL_ASYNC);
-	link4Attempt(0, 80, false, true, false, false, 12);
+	link4Attempt(0, 80, false, true, false, false, 12, 81);
 	g_linkRssi[0] = 80;
 	link4Attempt(0, 80, false, false, true, true, 14);
 	linkStatsPoll(0, true, true, 14, 80, POLL_ASYNC);
-	link4Attempt(0, 80, true, false, false, false, 18);
+	link4Attempt(0, 80, true, false, false, false, 18, 50);
+	const auto &ev = transport::stats().slot[0].evidence;
+	assert(ev.received[2] == 1 && ev.bad[2] == 1 && !ev.received[0]);
 	for (uint32_t ms = 18; ms <= 2500; ms += 4) {
 		bool fresh = ms == 118 || ms == 222 ||
 			     (ms > 222 && ms <= 2302) || ms == 2498;

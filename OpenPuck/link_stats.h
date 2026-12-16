@@ -37,7 +37,7 @@ void linkStatsHandoff(uint8_t mask);
 #define LS_TRACE_LEN (LS_TRACE_V3_LEN + 96u)
 static_assert(LS_TRACE_LEN + 2u <= 256u, "USB vendor FIFO");
 void link4Attempt(uint8_t slot, uint8_t ch, bool timeout, bool crc, bool retry,
-		  bool fresh, uint32_t now);
+		  bool fresh, uint32_t now, uint8_t rssi = 0);
 void link3Fault(uint8_t slot);
 void link3Launch(uint8_t slot, uint32_t slip);
 void link3Queued(uint8_t slot, uint32_t age);

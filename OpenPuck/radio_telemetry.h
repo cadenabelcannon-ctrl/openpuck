@@ -34,7 +34,56 @@ struct Migration {
 	uint32_t backup = 0, burst = 0, commands = 0;
 	uint16_t ack = 0, verified = 0, reversed = 0, restored = 0, aborted = 0;
 };
+// No per-packet allocation, division or storage I/O. Pair each
+// completed RSSI measurement with its own CRC outcome.
+struct Evidence {
+	uint32_t received[3] = {}, bad[3] = {}, started = 0;
+	uint16_t resets = 0, finished[2] = {}, delayed[2] = {};
+	uint8_t mode = 1;
+	bool pending = false, arm = false;
+	void sample(uint8_t db, bool crc)
+	{
+		if (!db || db >= 127)
+			return;
+		unsigned bin = db <= 64 ? 0 : db <= 74 ? 1 : 2;
+		if (received[bin] < 0xffffff) {
+			++received[bin];
+			bad[bin] += crc;
+		}
+	}
+	// A comparison unit runs from the first eligible bad home reply
+	// through the next fresh report. Never flip arms inside a fade.
+	bool observe(uint8_t setting, uint32_t now, bool homeBad, bool fresh,
+		     bool searching)
+	{
+		if (mode != setting) {
+			mode = setting;
+			pending = false;
+			resets = 0;
+			finished[0] = finished[1] = delayed[0] = delayed[1] = 0;
+		}
+		if (fresh && pending) {
+			if (finished[arm] < 65535) {
+				++finished[arm];
+				delayed[arm] += now - started >= 100;
+			}
+			pending = false;
+		}
+		if (!homeBad || fresh)
+			return false;
+		if (!pending) {
+			pending = true;
+			started = now;
+			arm = mode == 2 ? finished[1] <= finished[0] :
+					  mode == 1;
+		}
+		if (arm && searching && resets < 16383)
+			++resets;
+		return arm;
+	}
+};
 struct Timeline {
+	Evidence evidence;
 	Migration moves;
 	bool versionSent = false, relayPending = false;
 	uint8_t requests = 0;
@@ -310,25 +359,40 @@ struct Stats {
 			u16(row.next);
 			u16(row.fresh);
 		}
-		*p++ = 6;
-		*p++ = 22;
+		// Tag 10 replaces tags 6 and 7 within their 48-byte budget.
+		*p++ = 10;
+		*p++ = 46;
 		auto &m = s.moves;
-		u32(m.backup);
-		u32(m.burst);
-		u32(m.commands);
-		u16(m.ack);
-		u16(m.verified);
-		u16(m.reversed);
-		u16(m.restored);
-		u16(m.aborted);
-		*p++ = 7;
-		*p++ = 22;
-		u32(m.hunts);
-		u32(m.probes);
-		u32(m.foundOld);
-		u32(m.foundNew);
-		u32(m.expired);
-		u16(m.combined);
+		auto small = [&](uint32_t n) { *p++ = n >= 255 ? 255 : n; };
+		auto wide = [&](uint32_t n) { u16(n >= 65535 ? 65535 : n); };
+		auto medium = [&](uint32_t n) {
+			u16(n);
+			*p++ = n >> 16;
+		};
+		small(m.backup);
+		wide(m.burst);
+		wide(m.commands);
+		small(m.ack);
+		small(m.verified);
+		small(m.reversed);
+		small(m.restored);
+		small(m.aborted);
+		small(m.hunts);
+		wide(m.probes);
+		small(m.foundOld);
+		small(m.foundNew);
+		small(m.expired);
+		wide(m.combined);
+		auto &ev = s.evidence;
+		for (unsigned i = 0; i < 3; i++) {
+			medium(ev.received[i]);
+			medium(ev.bad[i]);
+		}
+		u16((ev.resets << 2) | ev.mode);
+		for (unsigned i = 0; i < 2; i++) {
+			u16(ev.finished[i]);
+			u16(ev.delayed[i]);
+		}
 		// Keep the same record size and three full traces. The panel
 		// renders saturated counts as lower bounds.
 		*p++ = 9;
