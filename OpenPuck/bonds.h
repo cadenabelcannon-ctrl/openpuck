@@ -25,7 +25,7 @@ struct Slot {
 };
 extern Slot g_slot[NSLOT];
 
-// Per-slot link state. g_connReplyMs[i] is the millis() of the last F-type reply on slot i (the
+// Per-slot link state. g_connReplyMs[i] is the millis() of the last F-type reply or established D poll ACK on slot i (the
 // "controller is alive" timestamp). g_linkRssi (rf_link.h) is also per-slot. Steam reads each slot's
 // B4/0x79/0x7B against its own entry here, so the four interfaces present four independent controllers
 // (each marked connected on its own).

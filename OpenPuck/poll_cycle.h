@@ -107,6 +107,21 @@ struct PollCycle {
 	uint8_t slot, channel, pid, opcode;
 	uint32_t seq, f1;
 	bool recovery;
+	bool emptyContact;
+	// A duplicate may still be acknowledged. Only trust a header echo on
+	// an established private link, never a discovery or shutdown packet.
+	bool emptyAck(bool crc, uint8_t len, uint8_t s1, bool established) const
+	{
+		return established && crc && !len && opcode == 0xe3 &&
+		       (stage == ExchangeStage::Poll ||
+			stage == ExchangeStage::Peer ||
+			stage == ExchangeStage::Retry) &&
+		       (s1 & 7) == tag();
+	}
+	static bool inputCurrent(uint32_t now, uint32_t last)
+	{
+		return last && now - last < 300u;
+	}
 	uint16_t retryOffset;
 	uint8_t sampleArm, physical;
 	bool reconciling, firstBackup, combined;
@@ -126,7 +141,7 @@ struct PollCycle {
 		opcode = 0xe3;
 		seq = input;
 		f1 = replies;
-		recovery = false;
+		emptyContact = recovery = false;
 		retryOffset = 0;
 		sampleArm = 0;
 		physical = ch;

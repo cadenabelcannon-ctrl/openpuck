@@ -36,11 +36,11 @@ bool radioInFlight()
 }
 
 static void finishCycle(uint8_t k, uint8_t ch, PollMode engine, uint32_t seq,
-			uint32_t f1, bool recovery)
+			uint32_t f1, bool recovery, bool contact = false)
 {
 	const uint32_t done = millis();
 	const bool fresh = g_rfHopInputReportSeq[k] != seq;
-	const bool replied = g_stF1[k] != f1 || fresh;
+	const bool replied = contact || g_stF1[k] != f1 || fresh;
 	const bool lossGap =
 		linkStatsPoll(k, replied, fresh, done, ch, engine, recovery);
 	observeCohort(k, fresh, lossGap, done);
@@ -59,7 +59,8 @@ static void closeAsync(bool fault = false)
 	if (!fault || (exchange.stage != ExchangeStage::Poll &&
 		       exchange.stage != ExchangeStage::Peer))
 		finishCycle(exchange.slot, exchange.channel, POLL_ASYNC,
-			    exchange.seq, exchange.f1, exchange.recovery);
+			    exchange.seq, exchange.f1, exchange.recovery,
+			    exchange.emptyContact);
 	exchange.stage = ExchangeStage::Idle;
 	if (!fault && !peers && probe &&
 	    transport::scheduler().link[primary].state ==
@@ -186,7 +187,8 @@ void rfAsyncService()
 			(rfrx[1] & 7) == (c.tag() & 7) &&
 			(!rfrx[0] || (rfrx[0] <= 96 &&
 				      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
-		timeline.response(match);
+		if (c.opcode == 0xe4)
+			timeline.response(match);
 		if (match) {
 			adaptive::engine().search[k].clear();
 			timeline.lastRxUs = r.receivedUs;
@@ -222,9 +224,25 @@ void rfAsyncService()
 					  r.reply != POLL_MISS,
 					  r.reply == POLL_RECEIVED);
 	const bool updated = g_rfHopInputReportSeq[k] != seq;
-	const bool accepted = r.reply == POLL_RECEIVED && rfrx[0] &&
-			      rfrx[0] <= 96 &&
-			      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3);
+	const bool empty = c.emptyAck(r.reply == POLL_RECEIVED, rfrx[0],
+				      rfrx[1],
+				      previousReply && !g_slotPoweredOff[k]);
+	if (empty) {
+		c.emptyContact = true;
+		const uint32_t now = millis();
+		// Preserve reconnect setup if an empty ACK beats the first F1.
+		if (now - previousReply >= 500u)
+			timeline.connected(c.channel, true);
+		g_connReplyMs[k] = now;
+	}
+	if (relay)
+		timeline.relay(r.launchUs);
+	else
+		timeline.pollContact(r.launchUs, empty,
+				     c.physical != c.channel);
+	const bool accepted = empty || (r.reply == POLL_RECEIVED && rfrx[0] &&
+					rfrx[0] <= 96 &&
+					(rfrx[2] == 0xf1 || rfrx[2] == 0xf3));
 	const bool alternate = !relay && c.physical != c.channel;
 	auto &engine = adaptive::engine();
 	if (relay && (updated || accepted))
@@ -257,18 +275,18 @@ void rfAsyncService()
 			     c.stage == ExchangeStage::Retry);
 	}
 	radioBeat(2, k, attemptChannel(c), updated);
-	if (!relay && !alternate && !c.reconciling)
+	if (!empty && !relay && !alternate && !c.reconciling)
 		observeRadio(k, c.channel, updated,
 			     c.stage == ExchangeStage::Retry, millis());
 	if (updated)
 		switchProCapture(k, r.receivedUs);
 	if (!alternate && !c.reconciling && c.opcode == 0xe3)
-		rfLinkQualityNotePoll(k, got != 0);
+		rfLinkQualityNotePoll(k, got != 0 || empty);
 	if (relay) {
 		closeAsync();
 		return;
 	}
-	if (updated || accepted)
+	if (!empty && (updated || accepted))
 		timeline.connected(
 			c.channel,
 			!previousReply ||
@@ -278,14 +296,14 @@ void rfAsyncService()
 	link4Attempt(k, c.channel, r.reply == POLL_MISS,
 		     r.reply == POLL_BAD_CRC, c.stage == ExchangeStage::Retry,
 		     g_rfHopInputReportSeq[k] != seq, millis());
-	if (c.stage == ExchangeStage::Retry && !alternate && !c.firstBackup &&
-	    !c.reconciling)
+	if (!empty && c.stage == ExchangeStage::Retry && !alternate &&
+	    !c.firstBackup && !c.reconciling)
 		policy.retry.observe(c.retryOffset / 160u,
 				     g_rfHopInputReportSeq[k] != seq);
 	const bool extra = !g_slotPoweredOff[k] && path.extraRetry(millis());
 	const bool retryable = live || extra ||
 			       (c.reconciling && !g_slotPoweredOff[k]);
-	if (!got && retryable && !peers &&
+	if (!empty && !got && retryable && !peers &&
 	    (c.stage == ExchangeStage::Poll ||
 	     c.stage == ExchangeStage::Peer) &&
 	    pollEngineRoom(1650u)) {
@@ -297,20 +315,21 @@ void rfAsyncService()
 	}
 	const bool solo = c.stage == ExchangeStage::Poll && !probe;
 	if (!adaptive::engine().move.sending() && !peers &&
-	    c.retry(got, retryable, pollEngineRoom(1650u + c.retryOffset))) {
+	    c.retry(got || empty, retryable,
+		    pollEngineRoom(1650u + c.retryOffset))) {
 		if (!live)
 			++transport::stats().urgent;
 		startAsyncPoll();
 		return;
 	}
-	if (live && !engine.hunt.active() && !g_rfChGroupActive &&
+	if (!empty && live && !engine.hunt.active() && !g_rfChGroupActive &&
 	    c.opcode == 0xe3)
 		adaptive::engine().result(k, c.channel, updated || accepted,
 					  c.stage == ExchangeStage::Retry,
 					  alternate, millis(), c.firstBackup);
 	if (got)
 		++g_chF1[0];
-	c.recovery = pollEngineFinish(k, g_stF1[k] != before);
+	c.recovery = pollEngineFinish(k, empty || g_stF1[k] != before);
 	// Expedite session advertisement after a burst. Preserve the
 	// 4 ms schedule and leave room for retries while reacquiring.
 	if (c.recovery)
@@ -334,17 +353,25 @@ void rfAsyncService()
 	}
 	// Announce the entire map even when the primary is unchanged. Leave
 	// room for the normal E3 cadence and never displace a pending relay.
-	if (!engine.hunt.active() && solo && !peers &&
+	if (!empty && !engine.hunt.active() && solo && !peers &&
 	    c.stage == ExchangeStage::Poll && (updated || accepted) && live &&
 	    !g_channelLock && !g_rfChGroupActive &&
 	    g_rfChHandoffState == RF_CH_IDLE && timeline.due(millis()) &&
 	    pollEngineRoom(1700u)) {
 		uint8_t map[] = { 0xe4, c.channel, 2, 80 };
 		c.stage = ExchangeStage::Map;
-		c.opcode = 0xe4;
+		// Proteus announces v1 once. Its reply can arrive on a later
+		// poll and must never be counted as an E4 confirmation.
+		uint8_t version[] = { 0xe7, 0, 1 };
+		bool announce = !timeline.versionSent;
+		c.opcode = announce ? 0xe7 : 0xe4;
 		c.pid = g_pollPid[k]++;
-		if (pollAsyncArm(c, map, sizeof map)) {
-			timeline.started(millis());
+		if (pollAsyncArm(c, announce ? version : map,
+				 announce ? sizeof version : sizeof map)) {
+			if (announce)
+				timeline.announced();
+			else
+				timeline.started(millis());
 			radioBeat(5, k, c.channel, false);
 			return;
 		}
@@ -378,8 +405,7 @@ static void rfConnStep()
 
 	uint8_t ch = g_sessCh;
 	const bool strict = strictSwitchPolling();
-	// announce HOST AWAKE: E7 00 00, a few times. The real puck does NOT do this (the controller streams F1 to a
-	// bare E3 with no E7) -- skipped unless g_e7announce ('n') re-enables the legacy handshake.
+	// Optional legacy announcement. D negotiates separately before E4.
 	if (g_connSt == 0) {
 		g_curSlot = firstUsed;
 		if (g_e7announce && !strict) {

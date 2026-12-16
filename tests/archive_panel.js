@@ -75,6 +75,10 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.match(link10,/5 targeted E1 arms.*2 E4 deferrals.*501 ms/);
  assert.match(link10,/longest 600 ms/);
  assert.match(link10,/v1 4/);
+ saved.set([9,22,5,0,2,0,1,0,245,1,88,2,255,255,3,0,4,0,6,0,2,0,1,0],503);
+ const link11=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(link11,/Empty E3 ACKs 65535[+] .*off primary 3 .*relay 4 .*fresh input 6/);
+ assert.match(link11,/E7 requests 2 .*v1 1/);
  assert.match(recovery,/3 searches .*7 probes .*old primary 1 .*new primary 2/);
  assert.match(recovery,/combined rumble polls 50/);
  assert.doesNotMatch(recovery,/Link8 probe/);
