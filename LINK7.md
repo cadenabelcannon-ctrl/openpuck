@@ -1,6 +1,17 @@
-# OpenPuck 0.10.2 · Link7
+# OpenPuck 0.10.3 · Link7
 
 Experimental Switch Pro firmware. Both builds are application updates for boards already running OpenPuck. No physical test or improvement in reception has been established.
+
+## Fixed-channel cabinet test in 0.10.3
+
+1. Export a private backup and update each board as described below. Use the included 0.10.3 panel. Confirm **Switch Pro + gyro**, **Remember last mode** and **Normal**. Leave controllers off while changing settings.
+2. Under **Connection quality → Session channel**, choose **Ch 74** or **Ch 80** and click **Save for next boot**. Check **Next boot**. Moving the puck from the computer to the dock applies the setting. To check on the computer first, unplug and reconnect the puck and verify **Active**.
+3. Play four equal runs of about 20 minutes each. Try Pro Micro 74, Raytac 80, Raytac 74, Pro Micro 80. Keep the same controller, game, dock port, seat, cabinet door and orientation. Unplug the other puck. Use a fresh boot for every run.
+4. Hold **Steam + Y** for two seconds. After shutdown leave the puck powered for ten seconds. Connect to Chrome and choose **Saved Switch sessions → Latest → Copy session**. Keep the full text including the timeline. Confirm the board, duration, **D 100%** and **verified across recorded polls** on the requested channel. Repeat any invalid run. Older records have no lock evidence.
+5. Compare freeze episodes per connected minute, freezes per minute and worst gap. A single bad burst can dominate a short run. Repeat in reverse order before choosing a permanent setting.
+6. On each board choose **Auto**, save and reconnect to restore automatic channel selection. If a lock prevents connecting to the controller, you can still clear it over USB.
+
+A lock overrides channel changes in Switch Pro mode, including rescue polling, startup selection, manual hops and the journal builder. Discovery beacons still use the rendezvous frequency. Background measurements and adaptive retries can still run. The lock is local to each board and independent of presets and Backup & clone. Verification compares the session channel for every recorded poll from the first fresh input, including misses, and the channel at capture. It does not measure the physical transmitter frequency.
 
 ## Session recording in 0.10.2
 
@@ -14,7 +25,7 @@ Try a one-minute run on the computer. Hold Steam + Y until the controller turns 
 
 1. Save the current session and export Backup & clone before updating. Keep the JSON private. It contains controller pairings.
 2. Use the kit for your board. On a Pro Micro, enter the UF2 drive and copy only the application UF2. On a previously provisioned Raytac MDBT50Q-CX-40 with Nordic Open DFU and S140 6.1.1, use the included Mac launcher. A Pro Micro UF2 is incompatible with the Raytac.
-3. Reconnect in Chrome with the included panel. Check version 0.10.2, Switch Pro + gyro, Remember last mode and your paddle profiles. With controllers off, select **Normal**. Existing explicit settings survive, so a previous configuration can show Custom.
+3. Reconnect in Chrome with the included panel. Check version 0.10.3, Switch Pro + gyro, Remember last mode and your paddle profiles. With controllers off, select **Normal**. Existing explicit settings survive, so a previous configuration can show Custom.
 4. Power-cycle. Check that the controller turns green, live connected time advances, buttons register and the status shows input. Check another cold start. Move to the dock and try the normal cabinet position.
 5. To capture a run, hold Steam + Y for two seconds. Turn off any other controllers. Keep power connected for at least ten seconds after all controllers are off. In the panel choose Saved Switch sessions, then Copy session. The newest five shutdown summaries are on the puck. A loss of power cannot save a new session. The saved session belongs to the controller requesting shutdown.
 6. Inspect the **recorded** A and D poll counts. Normal can switch to A after three consecutive peripheral failures. Three missed replies do not qualify. Roughly ten seconds of D searching from startup with no input (2,500 primary attempts) outside the panel arms a one-boot A rescue. A controller that was never turned on can also cause this. After a late connection, the puck waits for two seconds of uninterrupted replies and idle controls before deleting the unanswered-search marker. An orderly Steam + Y shutdown can also clear it once all controllers are off and idle. Unplugging before either opportunity can still start the next boot in A. A crash with retained evidence of D in flight can also select A. A rescue does not overwrite the D setting. For a strict experiment select **D only**. Advanced also lets you select A manually.
@@ -31,7 +42,3 @@ Try a one-minute run on the computer. Hold Steam + Y until the controller turns 
 - Backups include radio settings, journal measurements, preference, most-used slot from the recorded run and compact channel summaries. Restore with controllers off. Imported data is provisional and a fresh local reading is required. The raw flash journal on the target remains local. Historical sessions, reset state and raw timing samples stay local.
 - Reset classification distinguishes power-on or brownout, watchdog, lockup, hard fault and software reset when the hardware provides evidence. A retained D stage, slot and channel can survive warm resets. The last recorded crash is copied to flash on restart. Hard power loss can erase all pre-reset RAM. No precise cause or RF state can be inferred from an erased record.
 - Run `bash tests/check.sh`, `bash tests/littlefs.sh` with the Adafruit nRF52 1.7.0 core installed, and `make check`. The filesystem replay uses the core’s LittleFS sources on an in-memory block device. It recreates a split during rename, checks the read-only recovery view and verifies session and profile bytes after remounting. The host tests use register, storage and WebUSB models. They do not validate RF propagation, peripherals on silicon, console enumeration, physical flash wear or power-cut behavior. Check both boards on hardware before promoting this build.
-
-## Cabinet comparison
-
-Use the same board, port, door position, seat and game. Compare matched runs with Normal and the previous firmware, reversing order in the second pair. Save each run before moving the puck. Compare freezes per connected minute, worst gap, grouped episodes, actual engine shares and any emergency reason. Then test the other board separately. No additional cable is required.

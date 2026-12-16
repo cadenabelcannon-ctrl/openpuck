@@ -294,6 +294,17 @@ static void testLink4()
 }
 int main()
 {
+	linkStatsReset(0);
+	auto &trace = transport::stats().slot[0];
+	linkStatsPoll(0, false, false, 1, 80);
+	assert(!trace.observed);
+	linkStatsPoll(0, true, true, 5, 74);
+	assert(trace.observed == 74);
+	linkStatsPoll(0, false, false, 9, 80);
+	linkStatsPoll(0, true, true, 13, 74);
+	assert(trace.observed == 255);
+	linkStatsReset(14);
+	assert(!trace.observed);
 	testLink4();
 	testAsync();
 	testCounters();

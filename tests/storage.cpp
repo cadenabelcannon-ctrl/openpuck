@@ -124,6 +124,12 @@ void radioExport(RadioMemory &m)
 	m.version = 1;
 	m.seal();
 }
+uint8_t g_channelLock;
+static bool writable = true;
+bool saveCfg()
+{
+	return writable;
+}
 #include "radio_storage.h"
 
 #ifdef WITH_LITTLEFS
@@ -132,6 +138,45 @@ void radioExport(RadioMemory &m)
 #else
 int main()
 {
+	static_assert(sizeof(RadioSettings) == 20, "settings layout");
+	settings.lockChannel = 255;
+	assert(!configuredChannelLock() && !setChannelLock(2) &&
+	       !setChannelLock(79));
+	assert(setChannelLock(74) && configuredChannelLock() == 74 &&
+	       !g_channelLock);
+	online = true;
+	assert(!setChannelLock(80));
+	online = false;
+	playing = true;
+	assert(!setChannelLock(80));
+	playing = false;
+	sessionPending = true;
+	assert(!setChannelLock(80));
+	sessionPending = false;
+	writable = false;
+	assert(!setChannelLock(80) && configuredChannelLock() == 74);
+	writable = true;
+	g_usbMode = 0;
+	assert(!setChannelLock(80));
+	g_usbMode = MODE_SW_PRO;
+	g_channelLock = 74;
+	assert(setChannelLock(80) && configuredChannelLock() == 80);
+	uint8_t run[LS_RECORD_LEN] = {};
+	auto &t = transport::stats().slot[0];
+	assert(captureSession(run, 0, 74) && run[LS_V7_LEN + 47] == (74 | 128));
+	t.observe(74);
+	t.count = 8;
+	assert(captureSession(run, 0, 74) && run[LS_RECORD_LEN - 3] == 3 &&
+	       run[LS_RECORD_LEN - 2] == 1 && run[LS_RECORD_LEN - 1] == 74);
+	assert(captureSession(run, 0, 80) &&
+	       run[LS_RECORD_LEN - 1] == (74 | 128));
+	t.observe(80);
+	t.observe(74);
+	assert(captureSession(run, 0, 74) &&
+	       run[LS_RECORD_LEN - 1] == (74 | 128));
+	t = transport::Timeline();
+	assert(setChannelLock(0) && !configuredChannelLock());
+	g_channelLock = 0;
 	auto &s = transport::scheduler();
 	settings.engine = 3;
 	s.rescue = true;

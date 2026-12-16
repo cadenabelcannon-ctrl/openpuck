@@ -11,6 +11,7 @@ uint8_t g_rfBase[4] = { 0x69, 0x62, 0x65, 0x78 }; // "ibex"
 // ch18: clean channel in the real puck's active hop set {18,2,80}; bad channels collide with trackpad
 // data bursts -> reply-rate crash. Tunable 'C'.
 uint8_t g_sessCh = 18;
+uint8_t g_channelLock = 0;
 uint8_t g_rfStartupLastGoodChannel = 0;
 
 void rfApplyStartupLastGoodChannel()
@@ -19,13 +20,18 @@ void rfApplyStartupLastGoodChannel()
 	g_rfStartupLastGoodChannel = (saved > 0u && saved <= 100u) ? saved : 0u;
 	cfgExtWrite(CFG_SAVED, 1u);
 	cfgExtWrite(CFG_SYNC, 1u);
-	if (g_rfStartupLastGoodChannel)
+	// A running session must keep its original channel even while the
+	// panel stages another lock for the next boot.
+	g_channelLock = g_usbMode == MODE_SW_PRO ? configuredChannelLock() : 0;
+	if (g_channelLock)
+		g_sessCh = g_channelLock;
+	else if (g_rfStartupLastGoodChannel)
 		g_sessCh = g_rfStartupLastGoodChannel;
 }
 
 bool saveRfStartupLastGoodChannel(uint8_t channel)
 {
-	if (channel == 0u || channel > 100u)
+	if (g_channelLock || channel == 0u || channel > 100u)
 		return false;
 	if (g_rfStartupLastGoodChannel == channel)
 		return true;

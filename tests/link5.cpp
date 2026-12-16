@@ -14,7 +14,7 @@ static bool g_slotPoweredOff[NSLOT];
 static uint32_t g_connReplyMs[NSLOT];
 static uint32_t us, ms;
 static bool wedge, noReady, noSample, owned, space = true;
-static uint8_t g_sessCh = 80, setting = 31, hops = 1;
+static uint8_t g_channelLock = 0, g_sessCh = 80, setting = 31, hops = 1;
 static const int CFG_EXT_LINK5 = 5, CFG_EXT_HITCH_MOVES = 3;
 static const unsigned LS_V6_LEN = 254;
 static uint8_t g_lastSession[400];
@@ -127,6 +127,14 @@ static bool armSurvey(uint8_t ch)
 }
 static void scanTests()
 {
+	g_sessCh = g_channelLock = 74;
+	policyStartup();
+	startupStep(true);
+	assert(!sweeping && !policy.scans && policy.startCh == 74 &&
+	       g_sessCh == 74);
+	g_sessCh = 80;
+	g_channelLock = 0;
+	policy = decltype(policy)();
 	radio.FREQUENCY = 80;
 	owned = true;
 	assert(!policyEnergy(52));

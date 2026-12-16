@@ -238,7 +238,7 @@ enum RadioField : uint8_t {
 struct RadioSettings {
 	uint8_t schema, length, channel, saved, sync, moves, engine, features,
 		rescue;
-	uint8_t reserved[7];
+	uint8_t lockChannel, reserved[6];
 	uint32_t checksum;
 };
 void queueSwitchSummary(uint8_t slot, uint8_t channel);
@@ -247,7 +247,9 @@ void cfgExtWrite(uint8_t index, uint8_t value);
 
 bool storageWritable();
 void loadCfg();
-void saveCfg();
+bool saveCfg();
+uint8_t configuredChannelLock();
+bool setChannelLock(uint8_t ch);
 // Save once nobody is actively playing (input_idle.h): flash writes stall the radio, so saves that happen on
 // their own during play wait for a quiet moment, or at most CFG_SAVE_MAX_DEFER_MS. Panel/console edits keep
 // calling saveCfg() directly -- nobody is mid-game while editing settings on a computer.

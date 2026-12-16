@@ -172,6 +172,8 @@ rfStartupChannelMaybePersist(const RfStartupChannelObservation &observation)
 
 static void rfChannelRecoveryRequest(bool wouldPending)
 {
+	if (g_channelLock)
+		return;
 	rfChannelRecoverySyncResidence();
 	if (rfChannelRecoveryCooldownActive(millis()))
 		return;

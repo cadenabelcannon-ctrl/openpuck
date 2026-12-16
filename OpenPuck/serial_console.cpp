@@ -304,7 +304,8 @@ void serialConsolePoll()
 					g_connVerbose ? "ON" : "off",
 					(unsigned long)g_connF1);
 			} else if (line[0] == 'C') {
-				g_sessCh = strtoul(line + 1, 0, 10);
+				if (!g_channelLock)
+					g_sessCh = strtoul(line + 1, 0, 10);
 				Serial.printf(
 					"# session channel=%u (re-pair/reconnect to apply)\n",
 					g_sessCh);

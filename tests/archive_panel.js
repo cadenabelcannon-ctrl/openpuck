@@ -27,5 +27,16 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.equal(d.saved.ch,52);
  assert.equal(d.saved.link5.flags,63);
  assert.match(d.saved.trace,/Emergency A activated/);
+ assert.doesNotMatch(d.saved.trace,/Channel lock/);
+ saved[365]=4;
+ saved[2]=74;
+ for(let i=0;i<8;i++)saved.set([2,22],407+24*i);
+ saved.set([3,1,74],599);
+ assert.match((await api.readLinkStats(saved)).saved.trace,/Pro Micro · Channel lock · Ch 74 · verified/);
+ saved[365]=8;
+ saved[601]=80|128;
+ assert.match((await api.readLinkStats(saved)).saved.trace,/Raytac · Channel lock · Ch 80 · unverified/);
+ saved[601]=0;
+ assert.match((await api.readLinkStats(saved)).saved.trace,/Channel lock · Auto/);
  console.log('Archived session and radio clone round trip passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -528,6 +528,15 @@
         <section id="radioQuick" class="hide">
  <div class="row"><button class="primary" id="normal7">Normal</button><button id="performance7">D only</button><span class="chip" id="result7"></span></div>
  <p class="note" id="status7" role="status"></p>
+ <div id="channelTest" class="hide">
+   <div class="row setting">
+     <label for="channelChoice">Session channel</label>
+     <select id="channelChoice"><option value="0">Auto</option><option value="18">Ch 18 · 2418 MHz</option><option value="20">Ch 20 · 2420 MHz</option><option value="22">Ch 22 · 2422 MHz</option><option value="34">Ch 34 · 2434 MHz</option><option value="42">Ch 42 · 2442 MHz</option><option value="46">Ch 46 · 2446 MHz</option><option value="52">Ch 52 · 2452 MHz</option><option value="56">Ch 56 · 2456 MHz</option><option value="68">Ch 68 · 2468 MHz</option><option value="70">Ch 70 · 2470 MHz</option><option value="72">Ch 72 · 2472 MHz</option><option value="74">Ch 74 · 2474 MHz</option><option value="76">Ch 76 · 2476 MHz</option><option value="80">Ch 80 · 2480 MHz</option></select>
+     <button id="saveChannel" class="primary">Save for next boot</button>
+   </div>
+   <p id="channelStatus" class="note" role="status"></p>
+   <p class="note">Turn controllers off to save, then unplug and reconnect the puck. A lock pauses channel changes on this board in Switch Pro + gyro mode. Adaptive retries still work. Choose Auto and save to resume channel changes on the next boot.</p>
+ </div>
  <p class="note">New Switch Pro setups default to D with emergency recovery enabled. Existing A selections stay on A. Normal uses measured channel changes and adaptive retries with recovery enabled. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
  </section>
  <details id="advanced7" open><summary>Advanced radio settings</summary>
@@ -1301,6 +1310,7 @@ function syncRfSurveyControls(){
   syncRfBuilderDisabled();
 }
 function rfBuilderWorkflowBlocked(){
+  if(lsData?.lock?.active)return true;
   // Waiting-for-neutral is the automatic, pre-E4 admission phase. Firmware can
   // safely yield that phase to an explicit Builder request; every other live
   // handoff phase remains non-preemptible.
@@ -1309,7 +1319,7 @@ function rfBuilderWorkflowBlocked(){
 function rfHopWorkflowBlocked(){
   // Hop itself now uses the production automatic neutral-gated path, so an
   // existing handoff remains authoritative until it reaches a terminal state.
-  return rfHandoffActive;
+  return rfHandoffActive || !!lsData?.lock?.active;
 }
 function syncRfBuilderDisabled(){
   $("#rfBuilder").disabled=rfSurveyLockActive||rfBuilderSaving||rfBuilderStartPending||(!rfBuilderActive&&rfBuilderWorkflowBlocked());
@@ -1610,7 +1620,7 @@ async function openDevice(d){
     // firmware-update gate depends on. So we never send 0x11 until a status blob proves the puck speaks v16.
     lizardLoaded=false;
     $("#lsDetail").classList.add("hide");
-    opkCaps=0; profData=null; profEt=-1; profBuiltEt=-1; lsData=null; selectedHistory=latest7=null;$("#liveRunText").value="";$("#liveRunText").classList.add("hide");quickSeen=false;$("#age7").value="0";$("#historyStatus").textContent="";$("#advanced7").open=true; lsSlot=-1; lsHist=[]; lsPrev=null; pollTick=0;
+    opkCaps=0; profData=null; profEt=-1; profBuiltEt=-1; lsData=null; delete $("#channelChoice").dataset.saved; selectedHistory=latest7=null;$("#liveRunText").value="";$("#liveRunText").classList.add("hide");quickSeen=false;$("#age7").value="0";$("#historyStatus").textContent="";$("#advanced7").open=true; lsSlot=-1; lsHist=[]; lsPrev=null; pollTick=0;
     startPolling();
     // GitHub releases are PUCK firmware; skip the fetch for a dongle (it flashes via the local-file card).
     if(!isDongle) loadReleases(false); // background, cached: feeds the update-available notice + pre-warms the update tab
@@ -2773,7 +2783,7 @@ function readL5(f){
 function l5Summary(a){
   const db=x=>x?"−"+x:"—", options=["startup","background","timing","moves","rollback","memory"].filter((_,i)=>a.flags&l5Keys[i]);
   const lines=["Link5 · "+l5Name(a.flags)+" · "+(options.join(", ")||"All extras off"),
-    "Startup Ch "+(a.start||"—")+" · "+a.sweeps+" full startup sweeps · "+a.samples+" samples · "+a.errors+" failed samples",
+    "Startup Ch "+(a.start||"—")+" · "+a.sweeps+" full startup sweeps · "+a.samples+" total scan samples · "+a.errors+" failed samples",
     "Channel trials "+a.trials+" · Completed moves "+a.moves+" (including "+a.returns+" returns) · Unsuccessful "+a.failed+" · "+(["monitoring","move requested","evaluating","return pending"][a.state]||"unknown"),
     "Previous preference "+(a.previous||"—")+" · Next preference "+(a.preferred||"—")];
   if(a.from)lines.push("Last request Ch "+a.from+" → "+a.to+" · Background "+db(a.oldDb)+" → "+db(a.newDb)+" dBm");
@@ -2803,7 +2813,7 @@ function showL5(d){
     $("#l6Rescue").setAttribute("aria-checked",String(r.rescue));
   }
   if(!active)return;
-  $("#l5Mode").textContent=a?l5Name(a.flags):"Waiting for radio data";
+  $("#l5Mode").textContent=d.lock?.active?"Locked · Ch "+d.lock.active:a?l5Name(a.flags):"Waiting for radio data";
   $("#l5Hint").textContent=!a?"Waiting for a complete status frame.":lastP?.[1]!==4?"Select Switch Pro + gyro to run D.":(a.flags&32)&&!(a.flags&3)?"Scans are off. New trials require recent measurements.":"Cabinet Auto enables all six options. Use one controller at a time.";
   for(const bit of l5Keys){
     const b=$("#l5b"+bit),on=!!(a?.flags&bit);
@@ -2818,7 +2828,7 @@ function rStatus(r){return r.tripped?"Emergency A active · "+l6Fault(r.reason):
 function l6Fault(v){return ["none","launch failed","turnaround failed","incomplete radio transaction","radio resources unavailable","last boot searched without input","last boot needed emergency recovery","reset during D"][v]||"unknown";}
 function parseL6(f){
  if(f?.length!==240||f[0]!==1)return null;
- let p=1,header=false,lines=[],gaps=[],fault=0;
+ let p=1,header=false,lines=[],gaps=[],fault=0,lock=null,board="";
  while(p+2<=f.length&&f[p]){
    const tag=f[p++],len=f[p++],b=p;
    if(!len||b+len>f.length)return null;
@@ -2827,12 +2837,16 @@ function parseL6(f){
      if(len!==42||header)return null;
      header=true;
      const flags=f[b];fault=f[b+1];
+     board=({4:"Pro Micro",8:"Raytac"})[flags&12]||"";
      const q=i=>u16(f,b+i)===65535?"≥16":u16(f,b+i)?("≤"+(u16(f,b+i)/1000).toFixed(2)):"—";
      lines.push("Link6 · "+(flags&2?"Emergency A activated · "+l6Fault(fault):flags&1?"Emergency A enabled, unused":"Emergency A off"),
        "Radio completions · "+u32(f,b+10)+" IRQ · "+u32(f,b+14)+" watchdog checks · "+u32(f,b+18)+" beacons · "+u32(f,b+22)+" scans",
        "Extended retries "+u32(f,b+26)+" · Housekeeping deferrals "+u32(f,b+30),
        "Latest RF sample to USB queue (ms) · median "+q(34)+" · p99 "+q(36)+" · p99.9 "+q(38),
        "D input gaps · "+u32(f,b+2)+" freezes (100–2499 ms) · "+u32(f,b+6)+" longer gaps");
+   }else if(tag===3){
+     if(len!==1 || lock)return null;
+     lock={channel:f[b]&127,verified:!(f[b]&128)};
    }else if(tag===2){
      if(len!==22||gaps.length>=8)return null;
      const v=i=>u16(f,b+i)===65535?"—":u16(f,b+i);
@@ -2842,7 +2856,12 @@ function parseL6(f){
  }
  if(!header)return null;
  if(gaps.length)lines.push("Latest D freezes, newest first · ms since last fresh input · — means unobserved",...gaps);
- return {summary:lines.join("\n"),fault};
+ if(lock){
+   if(board)lines[0]=lines[0].replace("Link6 · ","Scheduler · ");
+   const label=lock.channel?"Ch "+lock.channel+" · "+(lock.verified?"verified across recorded polls":"unverified, exclude this run"):"Auto";
+   lines.unshift((board?board+" · ":"")+"Channel lock · "+label);
+ }
+ return {summary:lines.join("\n"),fault,lock,board};
 }
 async function readLinkStats(archived=null){
  const request=async(op,marker,min)=>{
@@ -2883,6 +2902,10 @@ async function readLinkStats(archived=null){
     if(d.l6){
       d.saved.l6=parseL6(await request(0x2d,0xb8,240));
     }
+    if(d.saved.l6?.board && d.saved.trace){
+      d.saved.trace=d.saved.trace.replace("Link5 · ","Radio preset · ").replace("Link6 · ","Poll timing · ");
+      if(d.saved.l6.lock?.channel)d.saved.trace=d.saved.trace.replace(/Radio preset · [^\n]+/,"Channel changes and startup sweep paused by lock");
+    }
     d.saved.trace=(d.saved.l6?.summary||"Link6 timeline unavailable. Reconnect and copy again.")+"\n"+(d.saved.trace||"").replaceAll("Link5 · ","Link6 · ");
   }
   if(!archived && d?.l6?.boot){
@@ -2890,6 +2913,7 @@ async function readLinkStats(archived=null){
       const r=await archivePacket(6,0);
       if(r[0]===1){
         d.save={state:r[1],mode:r[2],volume:r[25],recovered:r[26]===1};
+        if(r[27]===1)d.lock={active:r[28],next:r[29]};
         // A shutdown can commit between the first counter read and the
         // last detail packet. Let the next poll read a consistent record.
         const first=r.slice(3,25);
@@ -2966,7 +2990,7 @@ function showLinkDetails(d,s){
  $("#lsLink3").textContent="D · Multi-controller scheduler";
  $("#l4Title").textContent="D · Deadline scheduling";
  $("#lsRecoveryNote").textContent="Each active controller gets a turn. A slow reply can defer a peer to the next frame.";
- $("#l5Hint").textContent="Use Normal for everyday play. The scan covers 14 channels during startup.";
+ $("#l5Hint").textContent=d.lock?.active?"Channel locked. The startup sweep and channel changes are paused.":"Use Normal for everyday play. The startup scan stops when a controller connects.";
  $("#l6State").textContent=rStatus(d.l6);
  }
    $("#recovered7").hidden=$("#recovered7").disabled=!d.save?.recovered;
@@ -2994,6 +3018,11 @@ function showLinkDetails(d,s){
     $("#l4Episodes").textContent=radio.episodes;
     $("#l4Mean").textContent=radio.mean?"−"+(radio.mean/10).toFixed(1)+" dBm":"—";
     $("#l4Retry").textContent=radio.retries?(100*radio.recovered/radio.retries).toFixed(1)+"%":"—";
+  }
+  if(saved?.l6?.lock?.channel && !saved.l6.lock.verified){
+    actual.classList.remove("hide");
+    actual.textContent="Channel lock unverified · "+actual.textContent;
+    actual.style.color="#f5b459";
   }
   if(saved?.l6?.fault){
     actual.classList.toggle("hide",false);
@@ -3075,7 +3104,7 @@ $("#l6Rescue").onclick=async()=>{
     if(d)applyStats(d);
     if(d?.l6?.rescue===wanted)toast("Emergency setting confirmed");
     else toast("Could not confirm emergency setting",true);
-  }finally{l5Writing=false;}
+  }finally{l5Writing=false;showChannel(lsData);}
 };
 async function writeL5(flags){
   if(l5Writing||!dev||!lsData?.link5||isDongle||backupBusy||rfBusy||rfBuilderActive)return toast("Radio busy. Try again.",true);
@@ -3085,7 +3114,7 @@ async function writeL5(flags){
     if(d)applyStats(d);
     if(d?.link5?.flags===flags)toast("Radio settings confirmed");
     else toast("Could not confirm radio settings",true);
-  }finally{l5Writing=false;}
+  }finally{l5Writing=false;showChannel(lsData);}
 }
 for(const bit of l5Keys)$("#l5b"+bit).onclick=()=>writeL5((lsData?.link5?.flags||0)^bit);
 $("#l5Auto").onclick=()=>writeL5(63);
@@ -3151,14 +3180,48 @@ async function setRadioPreset(rescue){
  if(d)applyStats(d);
  if(!d?.l6 || d.l6.tripped || Number(d.l6.rescue)!==rescue || (d.engine&3)!==3 || d.link5?.flags!==63)throw Error("Check settings before playing.");
  toast("Radio settings confirmed");
- }catch(e){toast(e.message,true);}finally{l5Writing=false;}
+ }catch(e){toast(e.message,true);}finally{l5Writing=false;showChannel(lsData);}
 }
+function showChannel(d){
+ const box=$("#channelTest"), sel=$("#channelChoice"), btn=$("#saveChannel"), info=$("#channelStatus");
+ const lock=d?.lock;
+ box.classList.toggle("hide",!lock);
+ if(!lock){delete sel.dataset.saved;return;}
+ if(sel.dataset.saved!==String(lock.next))sel.value=sel.dataset.saved=String(lock.next);
+ const label=ch=>ch?"Ch "+ch:"Auto";
+ const pending=lock.active!==lock.next;
+ const blocked=d.save.mode!==4?"Select Switch Pro + gyro first.":d.save.volume===2?"Storage is read-only.":
+   [1,2].includes(d.save.state)?"Wait for the session to save.":d.slots.some(x=>x.up)?"Turn controllers off before saving.":"";
+ info.textContent="Active · "+label(lock.active)+"  /  Next boot · "+label(lock.next)+
+   (pending && d.save.mode===4?" · Replug to apply.":"")+(blocked?" "+blocked:"");
+ info.style.color=pending?"#f6bd65":"";
+ btn.disabled=!!blocked || l5Writing || Number(sel.value)===lock.next;
+ sel.disabled=l5Writing || d.save.mode!==4 || d.save.volume===2;
+}
+$("#channelChoice").onchange=()=>showChannel(lsData);
+$("#saveChannel").onclick=async()=>{
+ if(!dev || !lsData?.lock || isDongle || l5Writing || backupBusy || rfBusy || rfBuilderActive || $("#saveChannel").disabled)return;
+ const ch=Number($("#channelChoice").value);
+ l5Writing=true;showChannel(lsData);
+ try{
+   const d=await xchg(async()=>{
+     const payload=new Uint8Array(52);payload[0]=1;
+     const ack=await archivePacket(12,ch,payload);
+     if(ack[0]!==1)throw Error("Channel save failed. Turn all controllers off and allow a few seconds for storage to settle.");
+     return readLinkStats();
+   });
+   if(d)applyStats(d);
+   if(d?.lock?.next!==ch)throw Error("Could not verify the setting. Reconnect and check Next boot.");
+   toast("Channel saved. Replug the puck to apply.");
+ }catch(e){toast(e.message,true);}finally{l5Writing=false;showChannel(lsData);}
+};
 $("#normal7").onclick=()=>setRadioPreset(1);
 $("#performance7").onclick=()=>setRadioPreset(0);
 function applyStats(d){
  if(d!==lsData)latest7=d.saved;
  d={...d,saved:selectedHistory||latest7};
  lsData=d;
+ showChannel(d);
  const boot=d.l6?.boot;
  $("#radioQuick").classList.toggle("hide",!boot);
  $("#archive7").classList.toggle("hide",!boot);
@@ -3211,7 +3274,8 @@ function applyStats(d){
   showLinkDetails(d,s);
   // policy chips
   const chips=[];
-  chips.push((d.flags&8)?['ok',"Standard recovery on"]:['warn',"Automatic channel moves off"]);
+  if(d.lock?.active)chips.push(["ok","Session locked · Ch "+d.lock.active]);
+  else chips.push((d.flags&8)?['ok',"Standard recovery on"]:['warn',"Automatic channel moves off"]);
   if((d.flags&8) && (!d.extended || (d.flags&16))) chips.push((d.flags&1)?['ok',"Stutter-aware moves: watching"]:['',"Stutter-aware moves paused (works with one controller connected)"]);
   if(d.flags&2) chips.push(['warn',"Weak signal: moving channels won't help, so it stays put"]);
   if(d.flags&4) chips.push(['warn',"Moving channel…"]);
@@ -3259,7 +3323,9 @@ $("#lsImport").onclick=()=>{
   if(runs.some(r=>r.key===key)) return;
   if(runs.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
   const mode=s.engine&3, total=s.cycles.reduce((sum,n)=>sum+n,0);
-  const label="Switch "+("ABCD"[mode]||"?")+" · end Ch "+s.ch+
+  const lock=s.l6?.lock;
+  const label=(s.l6?.board?s.l6.board+" · ":"")+"Switch "+("ABCD"[mode]||"?")+
+    (lock?.channel?(lock.verified?" · locked Ch ":" · unverified Ch ")+lock.channel:" · end Ch "+s.ch)+
     (s.engine&8?(s.independent && mode===3?" · D fault":" · fallback"):s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
   const pct=total?100*s.cycles[mode]/total:0;
   const share=pct>99.99 && pct<100?">99.99":pct>0 && pct<0.01?"<0.01":pct.toFixed(2);

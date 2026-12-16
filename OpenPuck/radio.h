@@ -31,6 +31,7 @@ extern uint8_t g_rfBase[4]; // "ibex"
 // connected-session channel: a CLEAN data channel off the congested adv ch2 (shared by all slots on a puck)
 extern uint8_t g_sessCh;
 extern uint8_t g_rfStartupLastGoodChannel;
+extern uint8_t g_channelLock;
 void rfApplyStartupLastGoodChannel();
 bool saveRfStartupLastGoodChannel(uint8_t channel);
 

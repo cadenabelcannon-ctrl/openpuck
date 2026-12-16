@@ -648,6 +648,11 @@ static void handleArchive(const uint8_t *buf)
 		memcpy(out + 3, g_lastSession, LS_SNAPSHOT_LEN);
 		out[25] = sessionVolumeState();
 		out[26] = recoveredSession()[0] == 8;
+		out[27] = 1;
+		out[28] = g_channelLock;
+		out[29] = configuredChannelLock();
+	} else if (buf[0] == 0x2f && id == 12 && buf[3] == 1) {
+		out[0] = setChannelLock(part);
 	} else if (buf[0] == 0x2e && id == 11 && part < 3 &&
 		   recoveredSession()[0] == 8) {
 		unsigned base = part * 208u;

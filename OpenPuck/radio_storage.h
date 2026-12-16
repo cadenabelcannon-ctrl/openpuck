@@ -232,6 +232,28 @@ static uint8_t pendingSession[LS_RECORD_LEN];
 static uint32_t shutdownMs;
 static uint8_t attempts;
 static bool sessionPending;
+uint8_t configuredChannelLock()
+{
+	return spectrum::index(settings.lockChannel) >= 0 ?
+		       settings.lockChannel :
+		       0;
+}
+bool setChannelLock(uint8_t ch)
+{
+	if (g_usbMode != MODE_SW_PRO || (ch && spectrum::index(ch) < 0) ||
+	    sessionPending || anySlotLinkUp() || !inputIdleQuiet() ||
+	    !storageWritable())
+		return false;
+	if (configuredChannelLock() == ch)
+		return true;
+	const auto old = settings.lockChannel;
+	settings.lockChannel = ch;
+	if (saveCfg())
+		return true;
+	settings.lockChannel = old;
+	return false;
+}
+
 enum class SaveState : uint8_t {
 	None,
 	Waiting,
@@ -251,10 +273,11 @@ bool captureSession(uint8_t *out, uint8_t slot, uint8_t channel)
 	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
 		return false;
 	linkStatsSnapshot(out, slot, channel,
-			  cfgExtRead(CFG_EXT_HITCH_MOVES) != 0);
+			  !g_channelLock &&
+				  cfgExtRead(CFG_EXT_HITCH_MOVES) != 0);
 	linkStatsTrace(out + LS_SNAPSHOT_LEN, slot);
 	link5Report(out + LS_V6_LEN);
-	transport::report(out + LS_V7_LEN, slot);
+	transport::report(out + LS_V7_LEN, slot, g_channelLock, channel);
 	out[0] = 8;
 	out[3] |= pollEngineStatus() << 1;
 	return true;

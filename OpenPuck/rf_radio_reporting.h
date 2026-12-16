@@ -62,7 +62,7 @@ void radioExport(RadioMemory &out)
 			most = playCount[s];
 			out.slot = s;
 		}
-	auto preferred = policy.preference(millis());
+	auto preferred = g_channelLock ? 0 : policy.preference(millis());
 	if (preferred && spectrum::index(preferred) >= 0)
 		out.preferred = preferred;
 	for (unsigned i = 0; i < spectrum::bands; i++) {

@@ -95,6 +95,12 @@ static void policyStartup()
 #endif
 	radioStartSafety();
 	link5SettingsChanged();
+	if (g_channelLock) {
+		sweeping = false;
+		policy.startCh = g_sessCh;
+		policy.resetWindow(g_sessCh, millis());
+		return;
+	}
 	if (!strictSwitchPolling() || !g_rfHost || !g_connOn ||
 	    g_rfChGroupActive || rfJournalBuilderActive())
 		return;
@@ -240,7 +246,7 @@ void link5Report(uint8_t *out)
 	out[0] = 1;
 	out[1] = policy.flags;
 	out[2] = policy.startCh;
-	out[3] = policy.preference(now);
+	out[3] = g_channelLock ? 0 : policy.preference(now);
 	out[4] = policy.bootSweeps;
 	out[5] = policy.attempts;
 	out[6] = policy.moved;

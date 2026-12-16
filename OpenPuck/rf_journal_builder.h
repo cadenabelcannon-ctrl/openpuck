@@ -144,6 +144,8 @@ static bool rfJournalBuilderPromoteAndStartWrite(unsigned long now)
 
 static bool rfChannelRetuneNoControllers(uint8_t channel, unsigned long now)
 {
+	if (g_channelLock)
+		return false;
 	if (rfChannelHistoryPoolIndex(channel) < 0 || rfChannelLiveMask(now) ||
 	    g_rfChHandoffState != RF_CH_IDLE || g_rfChGroupActive)
 		return false;
@@ -282,6 +284,8 @@ static bool rfJournalBuilderIdlePrepare(unsigned long now)
 
 bool rfRecoveryRequestJournalBuilder()
 {
+	if (g_channelLock)
+		return false;
 	const unsigned long now = millis();
 	rfChannelHistoryEnsureLoaded();
 	// WebUSB status can lag a successful start request. Treat a duplicate Start

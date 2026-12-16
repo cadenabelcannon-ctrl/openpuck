@@ -179,6 +179,7 @@ bool linkStatsPoll(uint8_t slot, bool replied, bool fresh, uint32_t now,
 	// the dock waiting for the controller to power up.
 	if (s.haveFresh || fresh) {
 		s.cycles[mode]++;
+		transport::stats().slot[slot].observe(channel);
 		if (recovery)
 			s.recoveries++;
 	}

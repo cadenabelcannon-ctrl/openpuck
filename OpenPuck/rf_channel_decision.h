@@ -30,8 +30,8 @@ static void channelTask()
 				 (uint32_t)now);
 		g_statsCh = g_sessCh;
 	}
-	const bool canAct = idle && !g_channelPolicyPending && g_qos &&
-			    g_channelPolicyFeeding &&
+	const bool canAct = !g_channelLock && idle && !g_channelPolicyPending &&
+			    g_qos && g_channelPolicyFeeding &&
 			    !rfJournalBuilderActive() &&
 			    !g_ambientSurveyManual && !g_ambientSurveyRunning;
 	const bool smart = strictSwitchPolling();
@@ -61,7 +61,7 @@ void rfHitchPolicyState(LinkStatsPolicy *out)
 			  (g_channelPolicyFeeding ? LSP_JUDGING : 0) |
 
 			  (g_channelPolicyPending ? LSP_PENDING : 0) |
-			  (g_qos ? LSP_AUTO : 0) |
+			  (!g_channelLock && g_qos ? LSP_AUTO : 0) |
 			  (cfgExtRead(CFG_EXT_HITCH_MOVES) != 0 ? LSP_ADAPTIVE :
 								  0));
 	out->engine = pollEngineStatus() | 0x80u;

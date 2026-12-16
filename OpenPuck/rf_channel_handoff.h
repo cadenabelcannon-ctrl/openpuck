@@ -266,6 +266,8 @@ static void rfChannelGroupAbort()
 static bool rfChannelGroupBegin(uint8_t oldCh, uint8_t newCh, uint8_t mask,
 				unsigned long now, bool manualImmediate)
 {
+	if (g_channelLock)
+		return false;
 	if (!mask)
 		return false;
 
@@ -654,6 +656,8 @@ void rfHopTo(uint8_t newCh)
 
 bool rfRecoveryRequestHop(uint8_t channel)
 {
+	if (g_channelLock)
+		return false;
 	if (rfJournalBuilderActive() || rfChannelHistoryPoolIndex(channel) < 0)
 		return false;
 	if (channel == g_sessCh)

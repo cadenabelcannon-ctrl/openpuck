@@ -171,7 +171,7 @@ void cfgSaveTask()
 	saveCfg();
 }
 
-void saveCfg()
+bool saveCfg()
 {
 	// any save writes everything, so it also satisfies a pending request
 	s_savePending = false;
@@ -208,9 +208,10 @@ void saveCfg()
 		c.padStick[i][0] = g_padStickCfg[i][0];
 		c.padStick[i][1] = g_padStickCfg[i][1];
 	}
-	writeVerified(CFG_FILE, &c, sizeof c);
+	const bool saved = writeVerified(CFG_FILE, &c, sizeof c);
 	// keep the paddle-profile file in step with every config save (mode switch, panel edit, deferred save)
 	paddleProfilesSaveIfDirty();
+	return saved;
 }
 
 void loadCfg()
