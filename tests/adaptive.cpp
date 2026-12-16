@@ -3,8 +3,54 @@
 #include <cmath>
 #include <cstdio>
 using namespace adaptive;
+// Independent Ibex queue model. The phase offset represents unobserved
+// requests or a different last-success reference at the controller.
+static void fadeTests()
+{
+	unsigned trials = 0, worst = 0;
+	for (unsigned fade = 20000; fade <= 450000; fade += 5000) {
+		for (unsigned offset = 0; offset < 39000; offset += 500) {
+			Search s;
+			const uint32_t epoch = 0xffff0000u;
+			s.observed(74, epoch, false);
+			bool heard = false;
+			for (unsigned us = 0; us < 500000; us += 2000) {
+				uint8_t arm = s.choose(74, epoch + us, true);
+				if (us < fade)
+					continue;
+				unsigned ticks =
+					(us + offset) * 32768ull / 1000000;
+				unsigned listen = (ticks - 328) / 426 % 3;
+				// Treat the primary as continuously blocked.
+				if (arm >= 2 && arm == 2 + listen) {
+					heard = true;
+					if (us - fade > worst)
+						worst = us - fade;
+					s.observed(74, epoch + us, true);
+					assert(!s.choose(74, epoch + us + 2000,
+							 true));
+					break;
+				}
+			}
+			assert(heard);
+			trials++;
+		}
+	}
+	printf("%u synthetic fades recovered, worst extra wait %u us in this model\n",
+	       trials, worst);
+	Search s;
+	s.observed(74, 0, false);
+	assert(!s.choose(74, 10009, true) && !s.choose(74, 10010, false));
+	assert(s.choose(74, 10010, true) == 2 &&
+	       s.choose(74, 12000, true) == 3 &&
+	       s.choose(74, 14000, true) == 1);
+	assert(!s.choose(74, 500000, true) && !s.choose(74, 12000, true));
+	s.observed(74, 510000, true);
+	assert(!s.expired);
+}
 int main()
 {
+	fadeTests();
 	for (unsigned n = 0; n <= 109; n++)
 		assert(curve(n) == unsigned(std::sqrt(n * n * n)));
 	Band b;
@@ -34,8 +80,13 @@ int main()
 	for (unsigned i = 0; i < 4; i++) {
 		m.step = i;
 		uint8_t expected[] = { 74, 58, 2, 80 };
-		assert(m.tune(t + 9) == expected[i % 2] &&
-		       m.tune(t + 10) == expected[i]);
+		assert(m.tune(t + 9) == expected[i % 2]);
+	}
+	assert(m.tune(t + 10) == 74);
+	for (unsigned i = 0; i < 4; i++) {
+		m.step = i;
+		uint8_t expected[] = { 74, 58, 2, 80 };
+		assert(m.tune(t + 10) == expected[i]);
 	}
 	assert(m.advance(t + 20, 9, true) == Move::Retune);
 	assert(m.advance(t + 21, 9, false) == Move::Wait);

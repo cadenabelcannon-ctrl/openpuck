@@ -67,5 +67,11 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  const migration=(await api.readLinkStats(saved)).saved.trace;
  assert.match(migration,/1 after backup reply .*2 after retry burst .*4 E4 transmissions/);
  assert.match(migration,/Forward ACKs 3 .*verified on new primary 2 .*reversals 1 .*reverse ACKs 1 .*interrupted 0/);
+ saved.set([7,22,3,0,0,0,7,0,0,0,1,0,0,0,2,0,0,0,4,0,0,0,50,0],479);
+ const recovery=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(recovery,/Link9 rotation/);
+ assert.match(recovery,/3 searches .*7 probes .*old primary 1 .*new primary 2/);
+ assert.match(recovery,/combined rumble polls 50/);
+ assert.doesNotMatch(recovery,/Link8 probe/);
  console.log('Archived session and radio clone round trip passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

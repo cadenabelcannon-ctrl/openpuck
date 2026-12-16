@@ -29,6 +29,8 @@ struct RetrySample {
 	}
 };
 struct Migration {
+	uint16_t combined = 0;
+	uint32_t hunts = 0, probes = 0, foundOld = 0, foundNew = 0, expired = 0;
 	uint32_t backup = 0, burst = 0, commands = 0;
 	uint16_t ack = 0, verified = 0, reversed = 0, restored = 0, aborted = 0;
 };
@@ -98,23 +100,6 @@ struct Timeline {
 			pendingHome = ch;
 			retryUs = launch;
 		}
-	}
-	// Nominal queue waits only. Retunes and unobserved packets can
-	// shift phase. Keep primary polls and the edges on home.
-	uint8_t choose(uint8_t ch, uint32_t launch, bool blocked) const
-	{
-		const uint32_t age = launch - lastRxUs;
-		if (blocked || age < 12000 || age >= 500000)
-			return 0;
-		// 328 + n * 426 ticks at 32768 Hz. Reduce the ratio
-		// before scaling to keep the intermediate within 32 bits.
-		const uint32_t ticks = age * 512u / 15625u;
-		const unsigned phase = (ticks - 328u) % (3u * 426u);
-		if (phase >= 33 && phase < 393 && ch != 2)
-			return 2;
-		if (phase >= 459 && phase < 819 && ch != 80)
-			return 3;
-		return 1;
 	}
 	Gap current, history[8];
 	uint32_t last = 0, wall = 0, previous = 0, count = 0, longLoss = 0;
@@ -251,8 +236,8 @@ struct Stats {
 		u16(s.quantile(990));
 		u16(s.quantile(999));
 		u16(s.samples > 65535 ? 65535 : s.samples);
-		// Keep five detailed freezes plus retry and migration evidence.
-		static_assert(45 + 5 * 24 + 48 + 24 + 3 <= recordSize,
+		// Keep four detailed freezes plus retry and migration evidence.
+		static_assert(45 + 4 * 24 + 48 + 24 + 24 + 3 <= recordSize,
 			      "retry samples");
 		*p++ = 5;
 		*p++ = 46;
@@ -280,7 +265,15 @@ struct Stats {
 		u16(m.reversed);
 		u16(m.restored);
 		u16(m.aborted);
-		for (unsigned i = 0; i < 5 && i < s.count; i++) {
+		*p++ = 7;
+		*p++ = 22;
+		u32(m.hunts);
+		u32(m.probes);
+		u32(m.foundOld);
+		u32(m.foundNew);
+		u32(m.expired);
+		u16(m.combined);
+		for (unsigned i = 0; i < 4 && i < s.count; i++) {
 			const auto &g = s.history[(s.count - 1 - i) % 8];
 			*p++ = 2;
 			*p++ = 22;

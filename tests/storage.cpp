@@ -163,7 +163,7 @@ int main()
 	assert(setChannelLock(80) && configuredChannelLock() == 80);
 	uint8_t run[LS_RECORD_LEN] = {};
 	auto &t = transport::stats().slot[0];
-	assert(captureSession(run, 0, 74) && run[LS_V7_LEN + 119] == (74 | 128));
+	assert(captureSession(run, 0, 74) && run[LS_V7_LEN + 143] == (74 | 128));
 	t.observe(74);
 	t.count = 8;
 	assert(captureSession(run, 0, 74) && run[LS_RECORD_LEN - 3] == 3 &&

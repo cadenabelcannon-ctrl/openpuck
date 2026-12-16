@@ -494,7 +494,8 @@ bool rfConnFlushRelay(uint8_t ch, uint8_t s1)
 	return true;
 }
 
-uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble)
+uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble,
+		    bool pollOnly)
 {
 	int cur = (g_curSlot >= 0 && g_curSlot < NSLOT) ? g_curSlot : 0;
 	// Snapshot one entry under a short critical section. relayEnqueue() (the producer) runs on the
@@ -515,6 +516,11 @@ uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble)
 			break;
 		}
 		RelayMsg &m = g_rq[cur][g_rqTail[cur]];
+		// Leave setup, queries and non-E3 commands in order for normal relaying.
+		if (pollOnly &&
+		    (g_relayOp != 0xe3 || !m.isHaptic || m.expectReply ||
+		     m.rid != 0x80 || m.len != 9 || m.data[0] != 4))
+			break;
 		g_rqTail[cur] = rqNext(g_rqTail[cur]); // consume the slot
 		// rid 0 = entry voided by hapticCancelPendingOn -> skip
 		// Only adjacent amplitude updates may supersede each other.
@@ -580,7 +586,7 @@ uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble)
 			// whether OpenPuck (or Steam in the background) pokes the controller right before a buzz
 			// latches -- the piece the I45 stream (controller->us) can't show. Low rate outside a haptic
 			// burst; guarded so it never blocks the loop. cur = target slot.
-			if (Serial.availableForWrite() > 60) {
+			if (!pollOnly && Serial.availableForWrite() > 60) {
 				// boosted: this print runs at relay-flood rate and CDC flush enters the same
 				// TinyUSB DMA claim window as HID sends (the issue-72 livelock; see usb_tx.cpp)
 				usbTxBoost();
