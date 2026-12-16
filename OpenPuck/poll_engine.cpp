@@ -4,8 +4,8 @@
 #include "config.h"
 #include "radio.h"
 #include <string.h>
-#include "link6_scheduler.h"
-#include "link6_radio_hal.h"
+#include "radio_scheduler.h"
+#include "radio_hal.h"
 
 namespace
 {
@@ -15,7 +15,7 @@ constexpr unsigned turn = 8, launch = 9, group = 5;
 constexpr uint32_t turnBit = 1u << turn, launchBit = 1u << launch;
 PollPlan plan;
 
-Link3Recovery asyncHealth;
+PollRecovery asyncHealth;
 PollMode active;
 bool clockStarted;
 uint32_t lastArmMs;
@@ -99,9 +99,9 @@ void release()
 
 void pollEngineReset()
 {
-	link6::scheduler().reset();
+	transport::scheduler().reset();
 
-	asyncHealth = Link3Recovery();
+	asyncHealth = PollRecovery();
 	plan.valid = false;
 	active = POLL_CONTROL;
 }
@@ -116,7 +116,7 @@ PollMode pollEngineSelect(bool eligible, bool switchPro)
 	active = switchPro &&
 				 pollMode(cfgExtRead(CFG_EXT_ENGINE)) ==
 					 POLL_ASYNC &&
-				 !link6::scheduler().tripped ?
+				 !transport::scheduler().tripped ?
 			 POLL_ASYNC :
 			 POLL_CONTROL;
 	asyncHealth.paused = !eligible;
@@ -146,7 +146,7 @@ bool pollEngineFinish(uint8_t slot, bool replied)
 }
 namespace
 {
-Link3Window window3;
+ReplyWindow window3;
 uint32_t slip3;
 bool armed3;
 
@@ -175,14 +175,16 @@ bool pollAsyncSelected()
 	       !asyncHealth.paused;
 }
 
-bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
+bool pollAsyncArm(const PollCycle &c, const uint8_t *data, uint8_t len)
 {
 	if (armed3 || active != POLL_ASYNC || !asyncHealth.ready(millis()))
 		return false;
 	if (!len || len > 96 || c.slot >= 4 ||
 	    NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled ||
-	    !resourcesFree() || !link6::mailbox.available() || !startClock()) {
+	    !resourcesFree() || !transport::mailbox.available() ||
+	    !startClock()) {
 		asyncHealth.fault(millis());
+		transport::scheduler().fault(4);
 		plan.valid = false;
 		return false;
 	}
@@ -190,17 +192,17 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	// the shared time base or change a peripheral owned elsewhere.
 	if (asyncHealth.backoff)
 		NRF_TIMER1->TASKS_START = 1;
-	const bool txOnly = c.stage == Link3Stage::Beacon,
-		   scan = c.stage == Link3Stage::Survey;
+	const bool txOnly = c.stage == ExchangeStage::Beacon,
+		   scan = c.stage == ExchangeStage::Survey;
 	const bool turnRx = !txOnly && !scan;
 	rfConfigIdle(c.channel);
-	if (c.stage == Link3Stage::Discovery)
+	if (c.stage == ExchangeStage::Discovery)
 		rfSetAddr(g_rfBase, g_rfPrefix);
 	else
 		rfSetAddr(g_sessBase[c.slot], g_sessPrefix[c.slot]);
 	rfrx[0] = len;
-	rfrx[1] = (txOnly || c.stage == Link3Stage::Discovery) ? c.pid :
-								 c.tag();
+	rfrx[1] = (txOnly || c.stage == ExchangeStage::Discovery) ? c.pid :
+								    c.tag();
 	memcpy(rfrx + 2, data, len);
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk |
 			    RADIO_SHORTS_END_DISABLE_Msk |
@@ -236,13 +238,14 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	const uint32_t span =
 		scan   ? 180u :
 		txOnly ? 400u :
-		c.stage == Link3Stage::Handoff ?
+		c.stage == ExchangeStage::Handoff ?
 			 2650u :
-		c.stage == Link3Stage::Discovery ?
+		c.stage == ExchangeStage::Discovery ?
 			 1000u :
 			 112u + 4u * len +
-				 (c.stage == Link3Stage::Relay ? 400u : 1200u);
-	const bool main = c.stage == Link3Stage::Poll;
+				 (c.stage == ExchangeStage::Relay ? 400u :
+								    1200u);
+	const bool main = c.stage == ExchangeStage::Poll;
 	window3.armedMs = millis();
 	if (main)
 		lastArmMs = window3.armedMs;
@@ -253,7 +256,7 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	const bool tracked = plan.valid;
 	window3.launch = main ? plan.schedule(now, PollPlan::asyncLead) :
 				now + PollPlan::guard +
-					 (c.stage == Link3Stage::Retry ?
+					 (c.stage == ExchangeStage::Retry ?
 						  c.retryOffset :
 						  0);
 	window3.deadline = window3.launch + span;
@@ -262,7 +265,7 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	NRF_TIMER1->EVENTS_COMPARE[0] = 0;
 	NRF_TIMER1->EVENTS_COMPARE[2] = 0;
 	__DMB();
-	link6::mailbox.open(txOnly, scan);
+	transport::mailbox.open(txOnly, scan);
 	NRF_PPI->CHENSET = (turnRx ? turnBit : 0u) | launchBit | (3u << 10);
 	__DSB();
 	__set_PRIMASK(mask);
@@ -271,11 +274,11 @@ bool pollAsyncArm(const Link3Cycle &c, const uint8_t *data, uint8_t len)
 	return true;
 }
 
-bool pollAsyncRead(Link3Result &result)
+bool pollAsyncRead(ExchangeResult &result)
 {
 	if (!armed3)
 		return false;
-	auto &box = link6::mailbox;
+	auto &box = transport::mailbox;
 	const uint32_t now = ticks();
 	const bool expired = (int32_t)(now - window3.deadline) >= 200 ||
 			     millis() - window3.armedMs >= 6u;
@@ -297,9 +300,9 @@ bool pollAsyncRead(Link3Result &result)
 	const bool failed = !launched || !turned || !idle || !ended ||
 			    (!box.txOnly && !box.crc && !timeout);
 	if (irq)
-		++link6::stats().irq;
+		++transport::stats().irq;
 	else
-		++link6::stats().watchdog;
+		++transport::stats().watchdog;
 	result.launchUs = window3.launch;
 	result.receivedUs = box.crc ? box.end : window3.deadline;
 	if (box.survey)
@@ -316,10 +319,10 @@ bool pollAsyncRead(Link3Result &result)
 	if (result.fault) {
 		asyncHealth.fault(millis());
 		plan.valid = false;
-		link6::scheduler().fault(!launched ? 1 : !turned ? 2 : 3);
+		transport::scheduler().fault(!launched ? 1 : !turned ? 2 : 3);
 	} else {
 		asyncHealth.backoff = 0;
-		link6::scheduler().fault(0);
+		transport::scheduler().fault(0);
 	}
 	return true;
 }

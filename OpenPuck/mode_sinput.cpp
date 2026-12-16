@@ -1,3 +1,4 @@
+#include "firmware_clock.h"
 #include "mode_sinput.h"
 #include "triton.h"
 #include "gamepad_util.h"
@@ -227,7 +228,7 @@ static void sinBuild(uint8_t bond, uint8_t out[SIN_REPLEN])
 	le16(out + 12, sinInv(in.ry));
 	le16(out + 14, sinTrigger(in.lt));
 	le16(out + 16, sinTrigger(in.rt));
-	uint32_t us = micros();
+	uint32_t us = firmwareMicros();
 	out[18] = (uint8_t)(us & 0xFF);
 	out[19] = (uint8_t)((us >> 8) & 0xFF);
 	out[20] = (uint8_t)((us >> 16) & 0xFF);

@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace link6
+namespace transport
 {
 constexpr unsigned recordSize = 240;
 constexpr uint16_t unknown = 65535;
@@ -21,7 +21,14 @@ struct Timeline {
 	Gap current, history[8];
 	uint32_t last = 0, wall = 0, previous = 0, count = 0, longLoss = 0;
 	uint32_t ages[65] = {}, samples = 0;
-	uint8_t steady = 0;
+	uint8_t steady = 0, observed = 0;
+	void observe(uint8_t ch)
+	{
+		if (!observed)
+			observed = ch;
+		else if (observed != ch)
+			observed = 255;
+	}
 	uint32_t lastGapUs = 0;
 	bool usbPending = false;
 	bool seen = false, probing = false;
@@ -113,7 +120,8 @@ struct Stats {
 	uint32_t irq = 0, watchdog = 0, beacons = 0, scans = 0, urgent = 0,
 		 deferrals = 0;
 	// Versioned TLVs. Timestamps in each gap are relative to last good input.
-	void save(uint8_t *out, unsigned k, uint8_t flags, uint8_t fault) const
+	void save(uint8_t *out, unsigned k, uint8_t flags, uint8_t fault,
+		  uint8_t lock = 0, uint8_t channel = 0) const
 	{
 		memset(out, 0, recordSize);
 		if (k >= 4)
@@ -161,6 +169,13 @@ struct Stats {
 			*p++ = g.channel;
 			*p++ = g.flags;
 		}
+		// The last three bytes still fit with all eight gap records.
+		static_assert(45 + 8 * 24 + 3 <= recordSize, "channel TLV");
+		*p++ = 3;
+		*p++ = 1;
+		*p = lock |
+		     ((lock && (s.observed != lock || channel != lock)) ? 0x80 :
+									  0);
 	}
 };
 inline Stats &stats()

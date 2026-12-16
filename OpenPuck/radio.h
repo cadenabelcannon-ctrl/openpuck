@@ -11,14 +11,15 @@
 #include <stdint.h>
 #include <Arduino.h>
 
-// Bounded radio-disable wait: NEVER spin forever. A wedged RADIO would hang the main loop (USB stops being
-// serviced -> device "dies" until replug). On timeout we bail; the next rfConfig re-inits the radio.
-#define RWAIT_DISABLED()                                   \
-	do {                                               \
-		uint32_t _w = micros();                    \
-		while (!NRF_RADIO->EVENTS_DISABLED &&      \
-		       (uint32_t)(micros() - _w) < 3000) { \
-		}                                          \
+#include "firmware_clock.h"
+
+// Bound the wait. The next rfConfig reinitializes a wedged peripheral.
+#define RWAIT_DISABLED()                                           \
+	do {                                                       \
+		uint32_t _w = firmwareMicros();                    \
+		while (!NRF_RADIO->EVENTS_DISABLED &&              \
+		       (uint32_t)(firmwareMicros() - _w) < 3000) { \
+		}                                                  \
 	} while (0)
 
 // Discovery/reconnect address (IBEX FUN_00019000, firmware-derived, definitive):
@@ -30,6 +31,7 @@ extern uint8_t g_rfBase[4]; // "ibex"
 // connected-session channel: a CLEAN data channel off the congested adv ch2 (shared by all slots on a puck)
 extern uint8_t g_sessCh;
 extern uint8_t g_rfStartupLastGoodChannel;
+extern uint8_t g_channelLock;
 void rfApplyStartupLastGoodChannel();
 bool saveRfStartupLastGoodChannel(uint8_t channel);
 

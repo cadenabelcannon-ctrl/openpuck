@@ -27,6 +27,8 @@ using namespace Adafruit_LittleFS_Namespace;
 #include "identity.h"
 #include "bonds.h"
 #include "radio.h"
+#include "radio_memory.h"
+#include "radio_scheduler.h"
 #include "controllers.h"
 #include "haptics.h"
 #include "rf_link.h"
@@ -137,6 +139,7 @@ void setup()
 	// hardware; the board looks dead for the ~5 s the copy takes.
 	fwupApplyIfArmed();
 #endif
+	firmwareClockBegin();
 	genSerial();
 	ledInit();
 #if OPK_PWR_SWITCH
@@ -294,6 +297,7 @@ void setup()
 	// Classify why we (re)booted: distinguishes a watchdog hang from a HardFault from an intentional reboot
 	// (issue #72 -- those are conflated in the field). Surfaced on the WebUSB panel too.
 	faultDiagBoot();
+	radioBoot();
 	// Clock fingerprint: which crystals/oscillators this (possibly clone) board actually came up on. Surfaced
 	// on the panel so flaky clones can be told apart from the known-good board.
 	clockDiagBoot();
@@ -344,24 +348,18 @@ uint16_t g_loopPeriodUs = 0;
 // index of the slowest section: 0=webusb 1=ctrl.task 2=serial 3=rfdiag 4=rflink 5=haptic 6=led
 uint8_t g_loopWorst = 0;
 uint16_t g_loopWorstUs = 0; // that section's avg us per iteration
-void loop()
+#if OPK_LOG
+static uint32_t acc[7], t;
+#endif
+static void foreground()
 {
-	// A Link3 exchange leases the RADIO and DMA buffer across loop
-	// iterations. USB has its own deadline and one writer. Defer
-	// commands that retune the radio, remount USB or write flash.
-	if (rfAsyncBusy()) {
-		rfAsyncService();
-		g_switchPro.service(false);
-		usbTxPump();
-		return;
-	}
 	// feed the watchdog; if we ever stop, the ~8s WDT auto-resets us
 	NRF_WDT->RR[0] = WDT_RR_RR_Reload;
 	faultDiagBeat(); // loop heartbeat -- the SOF blob reports ms-since-beat so a wedge is visible live
 	faultDiagStackTick(); // per-task stack headroom (self-gated ~1Hz) -- usbd-overflow hypothesis check
 	faultDiagFlightTick(); // flight recorder: refresh vitals + heartbeat crumb + live CDC vitals line
 	hapticStabTask(); // stability-test keepalive buzz (no-op unless armed via WebUSB)
-	// cross-check HFCLK(micros) vs LFCLK(millis) once a second -- cheap, both builds (clone clock diagnostic)
+	// cross-check HFCLK(DWT) vs LFCLK(millis) once a second -- cheap, both builds (clone clock diagnostic)
 	clockDiagTick();
 	if (g_dirty) {
 		g_dirty = false;
@@ -372,41 +370,53 @@ void loop()
 	}
 #if OPK_LOG
 	// Diagnostic build: time each loop section so the panel can show the slowest one + the loop period.
-	static uint32_t acc[7] = { 0 };
-	static uint32_t loops = 0;
-	static unsigned long secMs = 0;
-	uint32_t t;
-	t = micros();
+
+	t = firmwareMicros();
 	faultDiagSetStage(0);
 	webusbPoll();
-	acc[0] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[0] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(1);
 	if (g_active)
 		g_active->task();
-	acc[1] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[1] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(2);
 	serialConsolePoll();
-	acc[2] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[2] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(3);
 	rfDiagTask();
-	acc[3] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[3] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(4);
-	rfLinkTask();
-	if (rfAsyncBusy())
-		return;
-	acc[4] += (uint32_t)(micros() - t);
-	t = micros();
+#else
+	faultDiagSetStage(0);
+	webusbPoll();
+	faultDiagSetStage(1);
+	if (g_active)
+		g_active->task();
+	faultDiagSetStage(2);
+	serialConsolePoll();
+	faultDiagSetStage(3);
+	rfDiagTask();
+	faultDiagSetStage(4);
+#endif
+}
+static void maintenance()
+{
+#if OPK_LOG
+	static uint32_t loops = 0;
+	static unsigned long secMs = 0;
+	acc[4] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(5);
 	hapticTask();
-	acc[5] += (uint32_t)(micros() - t);
-	t = micros();
+	acc[5] += (uint32_t)(firmwareMicros() - t);
+	t = firmwareMicros();
 	faultDiagSetStage(6);
 	ledTask();
-	acc[6] += (uint32_t)(micros() - t);
+	acc[6] += (uint32_t)(firmwareMicros() - t);
 	paddleProfilesTask();
 	cfgSaveTask();
 #if OPK_PWR_SWITCH
@@ -415,7 +425,7 @@ void loop()
 	faultDiagSetStage(7);
 	usbMountTask(); // dynamic mount/unmount of connected controllers (no-op unless enabled)
 	faultDiagSetStage(8);
-	usbTxPump(); // drain queued device->host reports HERE, in loop -- never off-loop (jitters the RF poll)
+
 	puckCmdLogDrain(); // print captured USB feature commands (diagnostic; no-op unless g_cmdCapture)
 	loops++;
 	if (millis() - secMs >= 1000) {
@@ -435,21 +445,6 @@ void loop()
 		secMs = millis();
 	}
 #else
-	// faultDiagSetStage breadcrumb (GPREGRET2) before each stage: if loop() wedges, the watchdog reset's next
-	// boot reports which stage was stuck. Cheap (one register write each).
-	faultDiagSetStage(0);
-	webusbPoll();
-	faultDiagSetStage(1);
-	if (g_active)
-		g_active->task();
-	faultDiagSetStage(2);
-	serialConsolePoll();
-	faultDiagSetStage(3);
-	rfDiagTask();
-	faultDiagSetStage(4);
-	rfLinkTask();
-	if (rfAsyncBusy())
-		return;
 	faultDiagSetStage(5);
 	hapticTask();
 	faultDiagSetStage(6);
@@ -462,7 +457,19 @@ void loop()
 	faultDiagSetStage(7);
 	usbMountTask(); // dynamic mount/unmount of connected controllers (no-op unless enabled)
 	faultDiagSetStage(8);
-	usbTxPump(); // drain queued device->host reports HERE, in loop -- never off-loop (jitters the RF poll)
+
 	puckCmdLogDrain(); // print captured USB feature commands (diagnostic; no-op unless g_cmdCapture)
 #endif
+}
+
+void loop()
+{
+	transport::scheduler().tick(
+		radioInFlight,
+		[]() {
+			rfAsyncService();
+			g_switchPro.service(false);
+		},
+		foreground, rfLinkTask, maintenance);
+	usbTxPump();
 }

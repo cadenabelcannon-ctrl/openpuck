@@ -141,15 +141,11 @@ bool faultDiagFlightVitals(struct FaultFlightVitals *out);
 extern bool g_vitals;
 
 // ---- clock fingerprint (clone-board stability diagnostic) -------------------------------------------------
-// nice!nano clones vary in their crystals. The bare-metal radio needs HFXO (32 MHz xtal); millis()/RTC and the
-// watchdog run on LFCLK (32.768 kHz xtal or RC). If a clone runs HFCLK on the internal RC, or its LFCLK is
-// off-rate, the two time bases diverge -- which inflates the micros()-gated poll rate, shortens the RX window
-// (delivered drops), and skews the LFCLK-based watchdog. These let the panel show, per board: which source
-// each clock is actually on, and the measured micros()/millis() ratio (ideal 1000 us per ms).
+// Report clock sources and the measured HFCLK to RTC ratio.
 //   LF code: 0=stopped, 1=RC, 2=crystal, 3=synth.  HF code: 0=RC(running or not), 2=crystal.
 void clockDiagBoot(); // read+log the clock sources once at boot
 void clockDiagTick(); // call from loop(); recomputes usPerMs about once a second
 uint8_t clockLfSrc();
 uint8_t clockHfSrc();
-uint16_t
-clockUsPerMs(); // measured micros() advanced per millis() tick (ideal 1000; 0 until first sample)
+// Ideal 1000 us per ms. Zero until the first sample.
+uint16_t clockUsPerMs();

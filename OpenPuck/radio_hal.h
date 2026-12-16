@@ -1,7 +1,7 @@
 // The owner holds the DMA buffer until the foreground consumes this
 // one-entry mailbox. No IRQ code calls USB, the RTOS or a decoder.
 #pragma once
-namespace link6
+namespace transport
 {
 struct Mailbox {
 	volatile bool complete = false;
@@ -55,5 +55,5 @@ static Mailbox mailbox;
 }
 extern "C" void RADIO_IRQHandler()
 {
-	link6::mailbox.capture();
+	transport::mailbox.capture();
 }

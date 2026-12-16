@@ -1,6 +1,6 @@
 #pragma once
-#include "link6_telemetry.h"
-namespace link6
+#include "radio_telemetry.h"
+namespace transport
 {
 enum class State : uint8_t {
 	Search,
@@ -49,7 +49,54 @@ struct Recovery {
 	}
 };
 enum class Job : uint8_t { None, Session, Discovery, Scan };
+enum class Grant : uint8_t {
+	Idle,
+	Foreground,
+	Startup,
+	Handoff,
+	Journal,
+	Control,
+	Async,
+	Maintenance,
+	Completion
+};
 struct Scheduler {
+	Grant grant = Grant::Idle;
+	bool (*leased)() = nullptr;
+	// Only the scheduler may start foreground radio work. An async
+	// operation retains its DMA lease across ticks and chained peers.
+	template <class Busy, class Complete, class Foreground, class Radio,
+		  class Background>
+	void tick(Busy busy, Complete complete, Foreground before, Radio radio,
+		  Background after)
+	{
+		if (grant != Grant::Idle)
+			return;
+		if (busy()) {
+			grant = Grant::Completion;
+			complete();
+		} else {
+			grant = Grant::Foreground;
+			before();
+			if (!busy())
+				radio();
+			if (!busy()) {
+				grant = Grant::Maintenance;
+				after();
+			}
+		}
+		grant = Grant::Idle;
+	}
+	template <class Fn> bool run(Grant owner, Fn job)
+	{
+		if (grant != Grant::Foreground || (leased && leased()))
+			return false;
+		grant = owner;
+		job();
+		grant = Grant::Foreground;
+		return !leased || !leased();
+	}
+
 	Recovery link[4];
 	// Poll order may be phase-locked to alternate E1 types. Rotate each
 	// independently so a two- or four-bond search cannot starve a peer.
@@ -115,10 +162,15 @@ inline Scheduler &scheduler()
 	static Scheduler instance;
 	return instance;
 }
-inline void report(uint8_t *p, uint8_t slot)
+inline void report(uint8_t *p, uint8_t slot, uint8_t lock = 0, uint8_t ch = 0)
 {
 	const auto &s = scheduler();
-	stats().save(p, slot, (s.rescue ? 1 : 0) | (s.tripped ? 2 : 0),
-		     s.reason);
+#if defined(OPK_BOARD_MDBT50Q_CX_40) && OPK_BOARD_MDBT50Q_CX_40
+	constexpr uint8_t target = 8;
+#else
+	constexpr uint8_t target = 4;
+#endif
+	stats().save(p, slot, target | (s.rescue ? 1 : 0) | (s.tripped ? 2 : 0),
+		     s.reason, lock, ch);
 }
 }

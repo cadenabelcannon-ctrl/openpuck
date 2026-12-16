@@ -129,6 +129,8 @@ void paddleProfilesSaveIfDirty()
 	// keep the stored copy of each type's active profile in step with the live config
 	for (int et = 0; et < ET_COUNT; et++)
 		memcpy(s_st.back[et][s_st.active[et]], g_type[et].back, 4);
+	if (!storageWritable())
+		return;
 	InternalFS.remove(PP_FILE);
 	File f(InternalFS);
 	if (f.open(PP_FILE, FILE_O_WRITE)) {

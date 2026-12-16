@@ -17,6 +17,15 @@ permissions:
   contents: read
 
 jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Replay radio transactions and test panel compatibility
+        run: bash tests/check.sh
+
   compile:
     runs-on: ubuntu-latest
 
@@ -45,7 +54,10 @@ jobs:
           arduino-cli config init --overwrite
           arduino-cli config set board_manager.additional_urls https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
           arduino-cli core update-index
-          arduino-cli core install adafruit:nrf52
+          arduino-cli core install adafruit:nrf52@1.7.0
+
+      - name: Test session storage against the board LittleFS implementation
+        run: bash tests/littlefs.sh
 
       - name: Resolve build version
         id: build_version
@@ -68,8 +80,8 @@ jobs:
           PR_NUMBER_OR_ZERO="${PR_NUMBER:-0}"
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            VERSION="${BASE_VERSION}-pr${PR_NUMBER_OR_ZERO}+${SHORT_SHA}"
-            ARTIFACT_VERSION="${BASE_VERSION}-pr${PR_NUMBER_OR_ZERO}-${SHORT_SHA}"
+            VERSION="$(cat VERSION)"
+            ARTIFACT_VERSION="${VERSION}-pr${PR_NUMBER_OR_ZERO}-${SHORT_SHA}"
           else
             VERSION="${BASE_VERSION}"
             ARTIFACT_VERSION="${BASE_VERSION}-${SHORT_SHA}"

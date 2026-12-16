@@ -2,13 +2,15 @@
 #pragma once
 #include <stdint.h>
 
-enum PollMode : uint8_t { POLL_CONTROL, POLL_TURN, POLL_TIMED, POLL_ASYNC };
+enum PollMode : uint8_t { POLL_CONTROL = 0, POLL_ASYNC = 3 };
 
 inline PollMode pollMode(uint8_t value)
 {
-	// Keep wire values for old recordings. Retired B/C preferences use D.
-	return value >= POLL_TURN && value <= POLL_ASYNC ? POLL_ASYNC :
-							   POLL_CONTROL;
+	// Switch Pro defaults to D on erased storage (0xff). Retired B/C
+	// preferences migrate to D. Preserve explicit A and reject other values.
+	return (value == 255 || (value >= 1 && value <= POLL_ASYNC)) ?
+		       POLL_ASYNC :
+		       POLL_CONTROL;
 }
 
 inline uint8_t pollS1(uint8_t pid)
@@ -53,58 +55,5 @@ struct PollPlan {
 		const int32_t left = (int32_t)(next - now);
 		return valid && left > (int32_t)budget &&
 		       left <= (int32_t)period;
-	}
-};
-
-// B/C only. Link3 has its own recovery state.
-struct PollHealth {
-	bool used = false, confirmed = false, fallback = false;
-	uint8_t missed = 0;
-	static const uint8_t none = 0xff;
-	uint8_t recovering = none;
-	bool available() const
-	{
-		return !fallback && recovering == none;
-	}
-
-	// Count E3 cycles after retries. A relay can independently
-	// return input and must not validate a broken E3 turnaround.
-	bool finish(uint8_t slot, bool replied)
-	{
-		if (!available())
-			return false;
-		used = true;
-		if (replied) {
-			confirmed = true;
-			missed = 0;
-			return false;
-		}
-		if (++missed < 8)
-			return false;
-		missed = 0;
-		if (!confirmed) {
-			fallback = true;
-			return false;
-		}
-		recovering = slot;
-		return true;
-	}
-
-	void control(uint8_t slot, bool fresh)
-	{
-		if (slot == none || slot != recovering)
-			return;
-		if (fresh) {
-			// The resumed path must earn its own retry.
-			confirmed = false;
-			recovering = none;
-		}
-	}
-
-	uint8_t status(PollMode requested) const
-	{
-		return requested | (used ? 4u : 0u) | (fallback ? 8u : 0u) |
-		       (recovering != none ? 16u : 0u) |
-		       (confirmed ? 32u : 0u) | 64u;
 	}
 };

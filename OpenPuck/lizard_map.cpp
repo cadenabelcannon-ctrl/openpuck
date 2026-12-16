@@ -1,3 +1,4 @@
+#include "config.h"
 #include "lizard_map.h"
 #include <Adafruit_LittleFS.h>
 #include <InternalFileSystem.h>
@@ -145,6 +146,8 @@ void defaultLizardMap()
 
 void saveLizardMap()
 {
+	if (!storageWritable())
+		return;
 	InternalFS.remove(LZ_FILE);
 	File f(InternalFS);
 	if (!f.open(LZ_FILE, FILE_O_WRITE))

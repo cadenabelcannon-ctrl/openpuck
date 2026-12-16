@@ -60,5 +60,17 @@ const read=controller($,async marker=>marker===0xB5?stats:marker===0xB7?extra:ma
   assert.match(l6.trace,/corrupt 9 · valid 13 · fresh 107 · USB 111 · stable 123/);
   tl[46]=250;
   assert.match((await read()).trace,/timeline unavailable/);
+  // A successful prior save must not mask a failed current attempt.
+  const status=new Function(source.slice(source.indexOf("function saveDescription("),source.indexOf("function showLinkDetails("))+"return saveDescription;")();
+  const message=(state,volume=0,mode=4)=>status({save:{state,mode,volume}});
+  assert.match(message(0),/No shutdown/);
+  assert.match(message(1),/pending/);
+  assert.match(message(2),/Retrying/);
+  assert.match(message(3),/failed/);
+  assert.match(message(4),/verified this boot/);
+  assert.match(message(5),/Older history/);
+  assert.match(message(4,2),/read-only/);
+  assert.match(message(4,0,0),/require Switch Pro/);
+  assert.match(status({}),/cannot confirm/);
   console.log('Panel session versions 2–8 and incomplete frames passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

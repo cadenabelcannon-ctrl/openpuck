@@ -147,10 +147,12 @@ static void rfConfigIdle(uint8_t ch)
 	assert(ch == 52 || ch == 2);
 	radio.PACKETPTR = (uintptr_t)rfrx;
 }
+static int modelPeer = -1;
 static int expectedSlot = 2;
 static void rfSetAddr(const uint8_t *addr, uint8_t)
 {
-	assert(addr == g_rfBase || addr == g_sessBase[expectedSlot]);
+	assert(addr == g_rfBase || addr == g_sessBase[expectedSlot] ||
+	       (modelPeer >= 0 && addr == g_sessBase[modelPeer]));
 }
 
 #include "poll_engine.cpp"
@@ -235,8 +237,8 @@ int main()
 	clockStarted = false;
 	timer = {};
 	timer.PRESCALER = 4;
-	Link3Result r;
-	Link3Cycle c;
+	ExchangeResult r;
+	PollCycle c;
 	const uint8_t e3 = 0xe3;
 	at(0xffffffc0);
 	assert(pollEngineSelect(false, true) == POLL_ASYNC);
@@ -290,7 +292,7 @@ int main()
 	for (int relay = 0; relay < 2; ++relay) {
 		const uint32_t launchAt = us + PollPlan::guard;
 		if (relay)
-			c.stage = Link3Stage::Relay;
+			c.stage = ExchangeStage::Relay;
 		assert(pollAsyncArm(c, relay ? payload : &e3,
 				    relay ? sizeof(payload) : 1));
 		assert(timer.CC[0] == launchAt);
@@ -341,6 +343,7 @@ int main()
 	assert(!(pollEngineStatus() & 8));
 	clean();
 	testSwitchSession();
+	testPeers();
 	testAuxiliary();
 	testPolicy6();
 	puts("Link6 register replay passed");

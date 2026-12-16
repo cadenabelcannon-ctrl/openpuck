@@ -1,3 +1,4 @@
+#include "firmware_clock.h"
 #include "mode_lizard.h"
 #include "lizard_map.h"
 #include "triton.h"
@@ -209,7 +210,7 @@ void rfLizard(Adafruit_USBD_HID *mdev, Adafruit_USBD_HID *kdev, uint8_t mrid,
 		// whatever the report rate, and square the deflection for fine control near the deadzone.
 		if (mouseSrc &
 		    ((1u << LZ_MSRC_LSTICK) | (1u << LZ_MSRC_RSTICK))) {
-			uint32_t nowUs = micros();
+			uint32_t nowUs = firmwareMicros();
 			float dt = g_stickLastUs ?
 					   (uint32_t)(nowUs - g_stickLastUs) *
 						   1e-6f :
