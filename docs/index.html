@@ -2845,8 +2845,9 @@ function parseL6(f){
        "Latest RF sample to USB queue (ms) · median "+q(34)+" · p99 "+q(36)+" · p99.9 "+q(38),
        "D input gaps · "+u32(f,b+2)+" freezes (100–2499 ms) · "+u32(f,b+6)+" longer gaps");
    }else if(tag===4){
-     if(len!==18)return null;
-     lines.push("Link8 probe · 12–299 ms since reply · attempts / valid / fresh");
+     if(len!==18&&len!==22)return null;
+     if(len===22)lines.push("E4 map · "+u16(f,b+18)+" sent · "+u16(f,b+20)+" matching replies · only retries after a matching reply counted");
+     lines.push("Link8 probe · 12–"+(len===22?"999":"299")+" ms since reply · attempts / valid / fresh");
      ["Home","Ch 2","Ch 80"].forEach((name,i)=>{
        const j=b+i*6;
        lines.push(name+" · "+[0,2,4].map(d=>u16(f,j+d)).join(" / "));

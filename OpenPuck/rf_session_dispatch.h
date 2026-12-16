@@ -120,6 +120,27 @@ void rfAsyncService()
 		finishAuxiliary(r);
 		return;
 	}
+	auto &timeline = transport::stats().slot[k];
+	if (c.stage == ExchangeStage::Map) {
+		const bool match =
+			!r.fault && r.reply == POLL_RECEIVED &&
+			(rfrx[1] & 7) == (c.tag() & 7) &&
+			(!rfrx[0] || (rfrx[0] <= 96 &&
+				      (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
+		timeline.response(match);
+		// An ACK payload can also carry input. Keep button edges without
+		// counting a setup reply as a second E3 poll.
+		if (match && rfrx[0]) {
+			const uint32_t prior = g_rfHopInputReportSeq[k];
+			rfDecodeReply(k, c.channel, 0xe4, true, true);
+			if (g_rfHopInputReportSeq[k] != prior)
+				switchProCapture(k, r.receivedUs);
+		}
+		if (r.fault)
+			link3Fault(k);
+		closeAsync(r.fault);
+		return;
+	}
 	const bool relay = c.stage == ExchangeStage::Relay;
 	if (r.fault) {
 		link3Fault(k);
@@ -131,6 +152,7 @@ void rfAsyncService()
 		link3Launch(k, r.slipUs);
 	}
 
+	const uint32_t previousReply = g_connReplyMs[k];
 	const uint32_t seq = g_rfHopInputReportSeq[k];
 	const uint32_t before = g_stF1[k];
 	const uint8_t got = rfDecodeReply(k, attemptChannel(c), c.opcode,
@@ -167,6 +189,11 @@ void rfAsyncService()
 		closeAsync();
 		return;
 	}
+	if (updated || accepted)
+		timeline.connected(
+			c.channel,
+			!previousReply ||
+				(uint32_t)(millis() - previousReply) >= 500u);
 	const bool live = !g_slotPoweredOff[k] && g_connReplyMs[k] &&
 			  millis() - g_connReplyMs[k] < 300u;
 	link4Attempt(k, c.channel, r.reply == POLL_MISS,
@@ -192,7 +219,9 @@ void rfAsyncService()
 	    c.retry(got, retryable, pollEngineRoom(1650u + c.retryOffset))) {
 		c.sampleArm = transport::stats().slot[k].choose(
 			c.channel, (uint32_t)(millis() - g_connReplyMs[k]),
-			!solo || !live || g_channelLock || g_rfChGroupActive ||
+			!solo || !timeline.ready ||
+				timeline.home != c.channel || g_channelLock ||
+				g_rfChGroupActive ||
 				g_rfChHandoffState != RF_CH_IDLE);
 		if (!live)
 			++transport::stats().urgent;
@@ -221,6 +250,25 @@ void rfAsyncService()
 			}
 			link3Fault(k);
 		}
+	}
+	// Announce the entire map even when the primary is unchanged. Leave
+	// room for the normal E3 cadence and never displace a pending relay.
+	if (solo && !peers && c.stage == ExchangeStage::Poll &&
+	    (updated || accepted) && live && !g_channelLock &&
+	    !g_rfChGroupActive && g_rfChHandoffState == RF_CH_IDLE &&
+	    timeline.due(millis()) && pollEngineRoom(1700u)) {
+		uint8_t map[] = { 0xe4, c.channel, 2, 80 };
+		c.stage = ExchangeStage::Map;
+		c.opcode = 0xe4;
+		c.pid = g_pollPid[k]++;
+		if (pollAsyncArm(c, map, sizeof map)) {
+			timeline.started(millis());
+			radioBeat(5, k, c.channel, false);
+			return;
+		}
+		link3Fault(k);
+		closeAsync(true);
+		return;
 	}
 	closeAsync();
 }

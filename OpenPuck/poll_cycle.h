@@ -9,6 +9,7 @@ enum class ExchangeStage : uint8_t {
 	Peer,
 	Retry,
 	Relay,
+	Map,
 	Beacon,
 	Discovery,
 	Handoff,

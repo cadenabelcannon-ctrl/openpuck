@@ -47,5 +47,13 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.match(trace,/Ch 2 · 3 \/ 1 \/ 1/);
  assert.match(trace,/Ch 80 · 4 \/ 0 \/ 0/);
  assert.match(trace,/Channel lock · Auto/);
+ saved.fill(0,427);
+ saved[408]=22;
+ saved.set([3,0,2,0],427);
+ for(let i=0;i<7;i++)saved.set([2,22],431+24*i);
+ saved.set([3,1,0],599);
+ const revision=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(revision,/3 sent · 2 matching replies/);
+ assert.match(revision,/12–999/);
  console.log('Archived session and radio clone round trip passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

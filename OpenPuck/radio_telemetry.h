@@ -30,13 +30,56 @@ struct RetrySample {
 };
 struct Timeline {
 	RetrySample sample[3];
+	uint16_t maps = 0, confirmed = 0;
+	uint8_t home = 0, tries = 0;
+	bool ready = false;
+	uint32_t sent = 0;
+	void connected(uint8_t ch, bool returning)
+	{
+		if (home != ch || returning) {
+			home = ch;
+			tries = 0;
+			ready = false;
+		}
+	}
+	bool due(uint32_t now) const
+	{
+		return home >= 4 && home < 80 && !ready && tries < 3 &&
+		       (!tries || now - sent >= 40);
+	}
+	void started(uint32_t now)
+	{
+		sent = now;
+		++tries;
+		if (maps < 65535)
+			++maps;
+	}
+	void response(bool match)
+	{
+		if (match && !ready) {
+			ready = true;
+			if (confirmed < 65535)
+				++confirmed;
+		}
+	}
 	uint32_t turn = 0;
-	// Half the eligible retries remain controls. Never count a home
+	// Late retries retain home controls. Never count a home
 	// frequency as a second observation on a rescue frequency.
 	uint8_t choose(uint8_t home, uint32_t age, bool blocked)
 	{
-		if (blocked || age < 12 || age >= 300)
+		if (blocked || age < 12 || age >= 1000)
 			return 0;
+		// The first two listens follow roughly 10 ms of silence and
+		// last about 13 ms each. Leave margin for the retry launch.
+		// Later the clocks can drift, so sample both independently.
+		if (age < 21)
+			return home == 2 ? 1 : 2;
+		if (age < 24)
+			return 1;
+		if (age < 34)
+			return home == 80 ? 1 : 3;
+		if (age < 49)
+			return 1;
 		switch (turn++ & 3u) {
 		case 1:
 			return home == 2 ? 1 : 2;
@@ -182,15 +225,17 @@ struct Stats {
 		u16(s.quantile(999));
 		u16(s.samples > 65535 ? 65535 : s.samples);
 		// Share the oldest timeline entry's space with the probe results.
-		static_assert(45 + 7 * 24 + 20 + 3 <= recordSize,
+		static_assert(45 + 7 * 24 + 24 + 3 <= recordSize,
 			      "retry samples");
 		*p++ = 4;
-		*p++ = 18;
+		*p++ = 22;
 		for (auto &row : s.sample) {
 			u16(row.attempts);
 			u16(row.valid);
 			u16(row.fresh);
 		}
+		u16(s.maps);
+		u16(s.confirmed);
 		for (unsigned i = 0; i < 7 && i < s.count; i++) {
 			const auto &g = s.history[(s.count - 1 - i) % 8];
 			*p++ = 2;

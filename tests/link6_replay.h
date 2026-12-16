@@ -158,15 +158,47 @@ static void testPolicy6()
 	for (unsigned i = 1; i <= 10; i++)
 		frame(123000 + i * 150000, false, false, true, true);
 	uint8_t out[recordSize + 2] = {};
-	assert(!a.choose(52, 11, false) && !a.choose(52, 300, false) &&
+	assert(!a.choose(52, 11, false) && !a.choose(52, 1000, false) &&
 	       !a.choose(52, 12, true));
-	assert(a.choose(52, 12, false) == 1 && a.choose(52, 16, false) == 2 &&
-	       a.choose(52, 20, false) == 1 && a.choose(80, 24, false) == 1);
+	assert(a.choose(52, 12, false) == 2 && a.choose(52, 16, false) == 2 &&
+	       a.choose(52, 36, false) == 1 && a.choose(80, 24, false) == 1);
+	// Independent controller model with tick rounding and uncertain
+	// last-packet time. Verify both early listening windows.
+	for (int skew = -1000; skew <= 1000; skew += 100) {
+		bool heard2 = false, heard80 = false;
+		for (int ms = 12; ms <= 44; ms += 4) {
+			int ticks =
+				(ms * 1000 + 1600 + skew) * 32768LL / 1000000;
+			int listen = ticks < 328  ? 52 :
+				     ticks < 754  ? 2 :
+				     ticks < 1180 ? 80 :
+						    52;
+			int arm = a.choose(52, ms, false);
+			heard2 |= arm == 2 && listen == 2;
+			heard80 |= arm == 3 && listen == 80;
+		}
+		assert(heard2 && heard80);
+	}
+	a.connected(52, true);
+	for (unsigned i = 0; i < 3; i++) {
+		assert(a.due(i * 40));
+		a.started(i * 40);
+		a.response(false);
+		assert(!a.due(i * 40 + 39));
+	}
+	assert(!a.due(130));
+	a.connected(74, false);
+	assert(a.due(130));
+	a.started(130);
+	a.response(true);
+	assert(!a.due(170));
+	a.connected(74, true);
+	assert(a.due(170) && !a.ready);
 	a.sample[1].record(true, true);
 	t.save(out + 1, 0, 3, 2);
 	assert(!out[0] && !out[recordSize + 1] && out[1] == 1 && out[3] == 42 &&
-	       out[6] == 11 && out[46] == 4 && out[47] == 18 && out[54] == 1 &&
-	       out[56] == 1 && out[58] == 1 && out[66] == 2 && out[210] == 2 &&
-	       out[234] == 3);
+	       out[6] == 11 && out[46] == 4 && out[47] == 22 && out[54] == 1 &&
+	       out[56] == 1 && out[58] == 1 && out[70] == 2 && out[214] == 2 &&
+	       out[238] == 3);
 	puts("Link6 all bond masks, deadline priority, recovery, channel gates, freeze timeline and timer wrap passed");
 }

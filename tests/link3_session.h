@@ -108,6 +108,8 @@ static void testSwitchSession()
 	rfConnStep();
 	uint32_t target = us + 24;
 	unsigned answers[2] = {};
+	bool late = false;
+	unsigned maps = 0;
 	for (int n = 0; n < 5000; n++) {
 		// Start on controller 3. Inject three short fades, then a
 		// two-second loss. Only controller 1 answers after the loss.
@@ -141,6 +143,28 @@ static void testSwitchSession()
 				rfAsyncService();
 				continue;
 			}
+			if (exchange.stage == ExchangeStage::Map) {
+				assert(tuned == 52 && rfrx[0] == 4 &&
+				       rfrx[2] == 0xe4 && rfrx[3] == 52 &&
+				       rfrx[4] == 2 && rfrx[5] == 80);
+				assert(timer.CC[2] - target < 4000);
+				at(timer.CC[0]);
+				event(timer.EVENTS_COMPARE[0]);
+				at(us + 92);
+				end();
+				at(us + 290);
+				rfrx[0] = 0;
+				if (!maps++)
+					rfrx[1] ^= 2;
+				radio.EVENTS_CRCOK = 1;
+				end();
+				rfAsyncService();
+				if (maps == 1)
+					assert(!transport::stats()
+							.slot[2]
+							.ready);
+				continue;
+			}
 			assert(++attempts <= 2);
 			if (attempts == 2) {
 				assert(timer.CC[0] ==
@@ -158,9 +182,13 @@ static void testSwitchSession()
 			if (attempts == 1)
 				assert(tuned == 52);
 			if (tuned != 52) {
+				assert(transport::stats().slot[g_curSlot].ready);
+				if (n > 1100 && n < 1249)
+					late = true;
 				assert(attempts == 2 &&
 				       (tuned == 2 || tuned == 80));
-				if (n >= 200 && n < 350 && n % 50 >= 8 &&
+				if (n >= 200 && n < 350 &&
+				    n % 50 >= (tuned == 2 ? 4 : 7) &&
 				    !answers[tuned == 80]) {
 					answers[tuned == 80]++;
 					good = true;
@@ -184,6 +212,7 @@ static void testSwitchSession()
 		clean();
 		target += 4000;
 	}
+	assert(late && maps >= 3);
 	auto &samples = transport::stats().slot[2].sample;
 	assert(answers[0] && answers[1] && samples[1].fresh == 1 &&
 	       samples[2].fresh == 1);
@@ -196,7 +225,8 @@ static void testSwitchSession()
 	assert(rescued == 400);
 	assert(counts[POLL_ASYNC] >= 5000 && !counts[0] && !counts[1] &&
 	       !counts[2]);
-	assert(!failures && bursts == 4 && captures > 4400 && g_curSlot == 0);
+	// Early alternate replies split one simulated fade below the burst threshold.
+	assert(!failures && bursts == 3 && captures > 4400 && g_curSlot == 0);
 	assert((pollEngineStatus() & 0x3f) == 39);
 	// An unavailable PPI channel must neither inflate D's share nor
 	// start a blocking poll. Resume when the resource is free.

@@ -20,7 +20,8 @@ static void policyMasks(uint16_t &avoid, uint16_t &good)
 {
 	for (unsigned i = 0; i < spectrum::bands; i++) {
 		const auto grade = rfChannelHistoryDesignation(i);
-		if (grade == RF_CHANNEL_POOR ||
+		if ((strictSwitchPolling() && spectrum::pool[i] == 80) ||
+		    grade == RF_CHANNEL_POOR ||
 		    rfRecoveryTargetFailed(spectrum::pool[i]))
 			avoid |= 1u << i;
 		const auto &prior = radioMemory.band[i];
