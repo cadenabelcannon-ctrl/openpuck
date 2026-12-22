@@ -340,8 +340,14 @@ static void rfChannelGroupAbort()
 {
 	g_rfChGroupActive = false;
 }
-static bool rfChannelGroupBegin(uint8_t, uint8_t, uint8_t, uint32_t, bool)
+static uint8_t g_rfChHandoffOld, g_rfChHandoffTarget;
+static uint32_t g_rfChHandoffStartedMs;
+static bool rfChannelGroupBegin(uint8_t from, uint8_t to, uint8_t, uint32_t now,
+				bool)
 {
+	g_rfChHandoffOld = from;
+	g_rfChHandoffTarget = to;
+	g_rfChHandoffStartedMs = now;
 	return g_rfChGroupActive = true;
 }
 static void linkStatsHandoff(uint8_t)
@@ -359,6 +365,13 @@ static void migrationTest()
 	policy = Control();
 	policy.flags = Moves;
 	g_sessCh = 74;
+	auto &line = transport::stats().slot[0];
+	const uint8_t v1[] = { 0xf3, 1 };
+	line.connected(74, true);
+	line.announced();
+	line.protocol(v1, 2);
+	line.started(50);
+	line.response(true);
 	e.sample(74, 85);
 	e.sample(8, 98);
 	e.sample(16, 92);
@@ -372,12 +385,21 @@ static void migrationTest()
 	owned = true;
 	assert(!scoredStart(100));
 	owned = false;
+	assert(line.ready);
 	assert(scoredStart(100) && g_rfChGroupActive);
+	assert(!line.ready);
+	// Input bundled with the E4 ACK predates verification.
+	++g_rfHopInputReportSeq[0];
 	scoredProgress(104, true);
 	assert(g_sessCh == 8 && !policy.moved);
+	line.connected(8, false);
+	scoredProgress(106);
+	assert(!line.ready && !policy.moved);
 	++g_rfHopInputReportSeq[0];
 	scoredProgress(108);
 	assert(policy.moved == 1 && !g_rfChGroupActive && g_sessCh == 8);
+	assert(line.ready && !line.due(108));
+	assert(line.maps == 1 && line.confirmed == 1);
 	for (unsigned i = 0; i < 3; i++)
 		e.result(0, 8, true, true, false, 6000 + i * 4);
 	assert(scoredStart(6008));
@@ -389,10 +411,11 @@ static void migrationTest()
 	assert(m.backup == 1 && m.burst == 1 && m.ack == 2 && m.verified == 1 &&
 	       m.reversed == 1 && m.restored == 1);
 	assert(g_sessCh == 8 && !g_rfChGroupActive && policy.failures == 1);
-	assert(e.hunt.active());
+	assert(e.hunt.active() && !line.ready);
 	e.hunt.observe(0, 8, true);
 	scoredStart(6120);
 	assert(!e.hunt.active() && m.foundOld == 1);
+	assert(!line.ready && !line.versionSent && line.due(6120));
 	e.result(0, 8, true, true, true, 12000);
 	assert(scoredStart(12000));
 	uint8_t target = e.move.to;
@@ -408,6 +431,7 @@ static void migrationTest()
 	e.hunt.observe(0, target, true);
 	scoredStart(13028);
 	assert(!e.hunt.active() && g_sessCh == target && m.foundNew == 1);
+	assert(!line.ready && line.home == target && line.due(13028));
 	e.hunt.begin(0, target, 8);
 	liveMask = 3;
 	scoredStart(13032);

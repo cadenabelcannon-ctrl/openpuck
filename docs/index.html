@@ -273,6 +273,7 @@ body:has(#panel.hide) :is(#devMenu,#connectBtn,.topbar>b),#welcome.hide~.tools,#
 .flashSteps section,.runTiles section{border:1px solid var(--line);border-radius:12px;background:var(--card2);padding:18px}
 .flashSteps h3,.measure h3{margin:0}
 .runTiles{gap:10px;margin:15px 0}
+.runTiles.recoveryTiles{grid-template-columns:repeat(4,minmax(0,1fr))}
 .runTiles strong{display:block;font-size:24px;font-weight:550;letter-spacing:-.03em}
 .runTiles small,.measure p{font-size:12px;color:var(--mut)}
 .meter{display:grid;grid-template-columns:minmax(112px,1fr) 2fr minmax(146px,1fr);align-items:center;gap:18px;margin:12px 0;font-size:13px}
@@ -400,6 +401,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
 @media(max-width:940px){
  #qualityCard .statgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
  .flashSteps{grid-template-columns:1fr}
+ .runTiles.recoveryTiles{grid-template-columns:repeat(2,minmax(0,1fr))}
  #areas{display:grid;grid-template-columns:repeat(3,1fr);border-radius:26px}
  .tools{margin-inline:18px}
  .tool{font-size:14px;gap:8px;padding-inline:4px}
@@ -754,7 +756,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
 </div>
 <p class="note" id="l5Hint" aria-live="polite"></p>
           <div class="row"><button id="l5Auto" class="primary">Cabinet Auto</button><button id="l5NoHop">Retry + scan only</button><button id="l5Base">Extras off</button></div>
-          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Link9 scans 39 channels at power-up. Charts show the 14 journal channels.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Reply timing<small>Link12 checks for a reply address early and varies retry delays. Turn off for full waits and immediate retries.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Reply timing"></button></label><label for="l5b32"><span>Measured channel moves<small>With one controller on Link9, a backup reply or three retries in 11 polls can trigger a move during play.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Group trials check delivery. Single-controller migration always requires fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
+          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Link9 scans 39 channels at power-up. Charts show the 14 journal channels.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Reply timing<small>Checks for a reply address early and varies retry delays. Turn off for full waits and immediate retries.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Reply timing"></button></label><label for="l5b32"><span>Measured channel moves<small>With one controller, a backup reply can trigger a move. Link13 also checks whether at least 3 of the last 11 completed exchanges needed a retry. Link12 counted polls, including unanswered ones.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Group trials check delivery. Single-controller migration always requires fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
           <p class="note">Changes save immediately. Startup scan and channel memory apply on the next boot. Standard loss recovery stays active in all presets. With extras off, a missed poll can still retry immediately.</p>
           <div class="colhead">Current boot · Radio conditions</div>
           <div id="l5Live" class="l5Plot"></div><div class="note" id="l5LiveInfo"></div>
@@ -812,7 +814,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
         <p id="lsImportStatus" class="note" role="status"></p>
         <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Keep the puck powered with all controllers off for at least 10 seconds. On a computer, wait for save confirmation before unplugging. The session covers the controller that requested shutdown since boot or reset.</p>
         <details class="more"><summary>How to read the counts</summary>
-          <p class="note">Each completed gap of 40 ms to under 2.5 s counts once. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Link4 counts individual D requests, including retries, during play and the first second of a fade. A timeout means no packet completed. CRC failures mean a packet failed its integrity check. Signal readings are smoothed and only available on reception. Long gaps are separate from freeze episodes. Link3 and Link4 measure the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+          <p class="note">Short hitches last 40–99 ms. Freezes last 100 ms to under 2.5 s. Rates use connected time. Map setup counts E4 commands that establish the channel list. Channel migrations count E4 commands for a move or reversal separately. On Link13, a verified move can establish the map without another setup command. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Link4 counts individual D requests, including retries, during play and the first second of a fade. A timeout means no packet completed. CRC failures mean a packet failed its integrity check. Signal readings are smoothed and only available on reception. Long gaps are separate from freeze episodes. Link3 and Link4 measure the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
         </details>
       </div></section>
       <div data-part="Radio"><div class="chips" id="lsPolicy"></div>
@@ -1025,7 +1027,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
 
     <details class="more logwrap"><summary>Activity log</summary><div id="log"></div></details>
   </div>
-  <footer class="foot">OpenPuck &nbsp; / &nbsp; Panel 0.15.1 · <a href="https://github.com/cadenabelcannon-ctrl/openpuck" target="_blank" rel="noopener">source</a> · AGPL-3.0</footer>
+  <footer class="foot">OpenPuck &nbsp; / &nbsp; Panel 0.16.0 · <a href="https://github.com/cadenabelcannon-ctrl/openpuck" target="_blank" rel="noopener">source</a> · AGPL-3.0</footer>
 </div>
 
 <!-- blocking modal: covers the whole page while an update is in flight so nothing else can be clicked -->
@@ -2995,7 +2997,7 @@ function l5Summary(a){
   if(a.from)lines.push("Last request Ch "+a.from+" → "+a.to+" · Background "+db(a.oldDb)+" → "+db(a.newDb)+" dBm");
   if(a.window){
     const w=a.window, sat=(x,n)=>x+(x===n?"+":""), slots=[1,2,3,4].filter(i=>w.veto&(1<<(i-1)));
-    lines.push("Link12 timing · "+sat(w.early,16777215)+" early closes / "+sat(w.gated,16777215)+" gated polls · "+sat(w.large,65535)+" valid F1 replies over 96 bytes · slowest reply address (bare-poll equivalent) "+(w.peak?(w.peak===255?"over 1016":"≤"+w.peak*4)+" µs":"—")+" · timing veto on "+(slots.length?"controller "+slots.join(", "):"no slots"));
+    lines.push("Reply timing · "+sat(w.early,16777215)+" early closes / "+sat(w.gated,16777215)+" gated polls · "+sat(w.large,65535)+" valid F1 replies over 96 bytes · slowest reply address (bare-poll equivalent) "+(w.peak?(w.peak===255?"over 1016":"≤"+w.peak*4)+" µs":"—")+" · timing veto on "+(slots.length?"controller "+slots.join(", "):"no slots"));
   }
   lines.push("Fresh replies / retries by added delay · "+a.arms.map(([n,w],i)=>(i*(a.window?500:160))+" µs "+w+"/"+n).join(" · "));
   lines.push("Background dBm by channel · "+a.channels.map(c=>c.ch+" "+db(c.db)).join(" · "));
@@ -3056,7 +3058,10 @@ function parseL6(f){
        "D input gaps · "+u32(f,b+2)+" freezes (100–2499 ms) · "+u32(f,b+6)+" longer gaps");
    }else if(tag===4||tag===5){
      if(tag===5?len!==46:len!==18&&len!==22)return null;
-     if(len>=22)lines.push("E4 map · "+u16(f,b+18)+" sent · "+u16(f,b+20)+" matching replies · only retries after a matching reply counted");
+     if(len>=22){
+       const count=i=>u16(f,b+i)===65535?"65535+":u16(f,b+i);
+       lines.push("E4 map setup · "+count(18)+" sent · "+count(20)+" matching replies · only retries after a matching reply counted");
+     }
      lines.push("Link8 probe · 12–"+(tag===5?"499":len===22?"999":"299")+" ms since reply · attempts / valid / fresh");
      ["Home","Ch 2","Ch 80"].forEach((name,i)=>{
        const j=b+i*6;
@@ -3072,12 +3077,12 @@ function parseL6(f){
        "Forward ACKs "+u16(f,b+12)+" · verified on new primary "+u16(f,b+14)+" · reversals "+u16(f,b+16)+" · reverse ACKs "+u16(f,b+18)+" · interrupted "+u16(f,b+20));
    }else if(tag===7){
      if(len!==22)return null;
-     lines=lines.map(x=>x.replace("Link8 probe · 12–499 ms since reply","Link9 rotation · 10.01–500 ms from first miss").replace("only retries after a matching reply counted","rotation requires a matching reply").replace("Link8 migrations","Link9 migrations").replace(" retries · next home poll within 8 ms after fresh retry"," attempts · next home poll within 8 ms after fresh response"));
+     lines=lines.map(x=>x.replace("Link8 probe · 12–499 ms since reply","Link9 rotation · 10.01–500 ms from first miss").replace("only retries after a matching reply counted","setup only, excludes migration commands").replace("Link8 migrations","Link9 migrations").replace(" retries · next home poll within 8 ms after fresh retry"," attempts · next home poll within 8 ms after fresh response"));
      lines.push("Link9 reconciliation · "+u32(f,b)+" searches · "+u32(f,b+4)+" probes · old primary "+u32(f,b+8)+" · new primary "+u32(f,b+12),
       "Expired searches (500 ms) · "+u32(f,b+16)+" · combined rumble polls "+(u16(f,b+20)===65535?"65535+":u16(f,b+20)));
    }else if(tag===10){
      if(len!==46||evidence)return null;
-     lines=lines.map(x=>x.replace("Link8 probe · 12–499 ms since reply","Link9 rotation · 10.01–500 ms from first miss").replace("only retries after a matching reply counted","rotation requires a matching reply").replace("Link8 migrations","Link9 migrations").replace(" retries · next home poll within 8 ms after fresh retry"," attempts · next home poll within 8 ms after fresh response"));
+     lines=lines.map(x=>x.replace("Link8 probe · 12–499 ms since reply","Link9 rotation · 10.01–500 ms from first miss").replace("only retries after a matching reply counted","setup only, excludes migration commands").replace("Link8 migrations","Link9 migrations").replace(" retries · next home poll within 8 ms after fresh retry"," attempts · next home poll within 8 ms after fresh response"));
      const byte=i=>f[b+i]===255?"255+":f[b+i];
      const word=i=>u16(f,b+i)===65535?"65535+":u16(f,b+i);
      const num=i=>u16(f,b+i)+65536*f[b+i+2];
@@ -3090,7 +3095,7 @@ function parseL6(f){
      const arms=["Off","On"].map((name,i)=>({name,total:u16(f,b+38+i*4),delayed:u16(f,b+40+i*4)}));
      if(bands.some(row=>row.failed>row.total)||arms.some(row=>row.delayed>row.total))return null;
      evidence={mode,resets,bands,arms};
-     lines.push("Link12 migrations · "+byte(0)+" after backup reply · "+word(1)+" after retry burst · "+word(3)+" E4 transmissions",
+     lines.push("Channel migrations · "+byte(0)+" after backup reply · "+word(1)+" after retry burst · "+word(3)+" E4 transmissions",
        "Forward ACKs "+byte(5)+" · verified on new primary "+byte(6)+" · reversals "+byte(7)+" · reverse ACKs "+byte(8)+" · interrupted "+byte(9),
        "Reconciliation · "+byte(10)+" searches · "+word(11)+" probes · old primary "+byte(13)+" · new primary "+byte(14),
        "Expired searches (500 ms) · "+byte(15)+" · combined rumble polls "+word(16),
@@ -4727,16 +4732,42 @@ function lzV2InstallHandlers(){
 }
 lzV2InstallHandlers();
 // Local presentation only. No additional device polling.
-function storedText(){
- const source=$("#age7").selectedOptions[0].textContent;
- return ["Stored session · "+source,...["lsActual","lsSavedInfo","lsSavedGaps","lsTrace"].map(id=>$("#"+id).textContent)].filter(Boolean).join("\n");
-}
-function reportView(box,text){
+// Read both saved and pasted reports from the same raw rows. Rotation
+// counters stop as a group at 65535 attempts. Home checks have a separate cap.
+function recoverySummary(text){
  const match=re=>Number(text.match(re)?.[1]??NaN);
  const time=text.match(/(\d+) min(?: (\d+) s)? connected/i);
  const seconds=time?Number(time[1])*60+Number(time[2]||0):0;
  const st=match(/Stutters (\d+)/i),fz=match(/Freezes (\d+)/i);
  const worst=match(/Longest stutter (\d+) ms/i);
+ if(!time||!Number.isFinite(st+fz))return null;
+ const rate=n=>!seconds?"No samples":n==null?"Counter limit":(60*n/seconds).toFixed(2);
+ // These two totals saturate independently, so their difference can be unknown.
+ const hitches=st>=65535||fz>=65535||st<fz?null:st-fz;
+ const backups=[],home=[];
+ const re=/^Ch (2|80) · (\d+) \/ (\d+) \/ (\d+)[ \t]*(?:\r?\n[ \t]*From 49 ms · [^\r\n]*?next home poll within 8 ms [^\r\n]*? · (\d+) fresh \/ (\d+) checked)?/gm;
+ for(const [,ch,attempts,valid,fresh,next,checked] of text.matchAll(re)){
+   backups.push(["Ch "+ch,+fresh,+valid,+attempts===65535?"first 65535 attempts":""]);
+   if(checked!=null)home.push(["After Ch "+ch,+next,+checked,+checked===65535?"first 65535 checks":""]);
+ }
+ return {seconds,st,fz,worst,hitches,shortRate:rate(hitches),freezeRate:rate(fz>=65535?null:fz),backups,home};
+}
+function sampleShare([,n,total,limit]){
+ const value=!total?"No samples":n+" / "+total+" · "+(100*n/total).toFixed(2)+"%";
+ return value+(limit?" ("+limit+")":"");
+}
+function storedText(){
+ const source=$("#age7").selectedOptions[0].textContent;
+ const raw=["Stored session · "+source,...["lsActual","lsSavedInfo","lsSavedGaps","lsTrace"].map(id=>$("#"+id).textContent)].filter(Boolean).join("\n");
+ const r=recoverySummary(raw);
+ if(!r)return raw;
+ return [raw,"Short hitches (40–99 ms) / connected min · "+r.shortRate,
+   ...r.backups.map(row=>"Backup "+row[0]+" · fresh / valid · "+sampleShare(row)),
+   ...r.home.map(row=>row[0]+" · next home poll within 8 ms of backup poll start · fresh / checked · "+sampleShare(row))
+ ].join("\n");
+}
+function reportView(box,text){
+ const r=recoverySummary(text);
  box.replaceChildren();
  function put(parent,tag,value,cls){
    const node=document.createElement(tag);
@@ -4744,27 +4775,32 @@ function reportView(box,text){
    if(value!=null)node.textContent=value;
    parent.append(node);return node;
  }
- if(!time||!Number.isFinite(st+fz)){
+ if(!r){
    put(box,"p","Use the full Copy session report, including connected time, stutters and freezes.");
    return;
  }
- const tiles=put(box,"div",null,"runTiles");
- for(const [name,val] of [["Connected",time[1]+"m "+(time[2]||0)+"s"],["Freezes / min",seconds?(60*fz/seconds).toFixed(2):"—"],["Longest stutter",Number.isFinite(worst)?worst+" ms":"—"]]){
+ const {seconds,st,fz,worst,hitches,shortRate,freezeRate,backups,home}=r;
+ const tiles=put(box,"div",null,"runTiles recoveryTiles");
+ for(const [name,val] of [["Connected",Math.floor(seconds/60)+"m "+seconds%60+"s"],["Short hitches / min",shortRate],["Freezes / min",freezeRate],["Longest stutter",Number.isFinite(worst)?worst+" ms":"—"]]){
    const col=put(tiles,"section");put(col,"small",name);put(col,"strong",val);
  }
- put(box,"p",st+" stutters including "+fz+" freezes. Counts can cluster during one interruption.","note");
+ const count=n=>n===65535?"65535+":n;
+ put(box,"p",hitches==null?"Some totals reached the counter limit. Rates use connected time.":count(st)+" stutters · "+hitches+" short hitches (40–99 ms) · "+count(fz)+" freezes (100 ms or more). Rates use connected time.","note");
  function group(title,desc,rows,fail){
    if(!rows.length)return;
    const part=put(box,"section",null,"measure");
    put(part,"h3",title);put(part,"p",desc);
-   for(const [name,n,total] of rows){
+   for(const sample of rows){
+     const [name,n,total]=sample;
      const row=put(part,"div",null,"meter"+(fail?" fail":""));
      put(row,"span",name);
      const bar=put(put(row,"i"),"b");
      bar.style.width=(total?Math.min(100,100*n/total):0)+"%";
-     put(row,"span",total?n+" / "+total+" · "+(100*n/total).toFixed(2)+"%":"No samples");
+     put(row,"span",sampleShare(sample));
    }
  }
+ group("Backup channels","Fresh inputs / valid replies during recovery. If channel 2 succeeds first, channel 80 may have no samples.",backups,false);
+ group("Return to home","After fresh backup input, how often did the next home poll deliver fresh input? Only polls started within 8 ms of the backup poll count.",home,false);
  const rows=re=>Array.from(text.matchAll(re),m=>[m[1],Number(m[2]),Number(m[3])]);
  const policy=text.match(/Home CRC hold · (Off|On|Compare) · search clock resets (\d+\+?)/);
  if(policy)group("Home CRC hold · "+policy[1],policy[2]+" search clock resets. Share of completed gaps that took at least 100 ms from the first eligible CRC error to fresh input. Short runs and clustered errors can skew the comparison.",

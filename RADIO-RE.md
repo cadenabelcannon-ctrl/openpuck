@@ -1,4 +1,4 @@
-# Switch radio investigation • Link10 to Link12
+# Switch radio investigation • Link10 to Link13
 
 **Link10 result.** The Ibex controller has a long channel 2 discovery state after losing its private channel map. A 50 ms queue timeout inside that state can easily be mistaken for a listening window. Link10 keeps the existing beacon intervals but gives the correct bond priority when discovery is due. It also matches the Proteus 2 Mbit preamble in D and corrects protocol diagnostics.
 
@@ -213,3 +213,86 @@ On hardware keep channel selection, CRC hold, reply timing, rumble and
 placement constant. Compare 40–99 ms gaps per connected minute, freezes
 and episodes per minute, backup response counts, and fresh home input
 following a backup. Report a channel with zero replies as unobserved.
+
+## Link13 0.16.0 • When to move and when to stop negotiating
+
+Rechecked the two application images from the 1797451042 package above.
+The references below use Proteus 6AC6869B and Ibex 6B19C043. Verified
+refers to control flow in these builds. It does not establish the version
+running on a particular controller or the RF conditions in a room.
+
+### Count completed exchanges
+
+**Verified.** Proteus clears the primary failure count at 0xa6ec. The
+attempt loop at 0xa880–0xa8f4 increments that counter on a primary failure
+at 0xa8b2. A failed alternate bypasses the increment at 0xa8e8. Retries
+can span many attempts inside this loop. On exit 0xa70a–0xa73a shifts the
+11-bit history once, inserting a bit if the counter is nonzero. The
+actual number of failures is accounted for separately at 0xa746–0xa75e.
+A successful alternate has its own path at 0xa942–0xa98a. The other path
+counts set bits via 0x8e96 at 0xa9ec and takes the move branch above two.
+History clears at 0xa980 or 0xaa22.
+
+**OpenPuck adaptation.** Keep the 4 ms frames. Carry one bit of pending
+primary loss per controller across unanswered polls. Close the exchange
+on an accepted reply. A matching empty ACK can close contact but cannot
+supply input or initiate a move. A nonempty backup success can still
+request an immediate move, subject to the existing safety checks and
+five-second cooldown. Expiry, channel changes and session resets discard
+stale history. The 500 ms history boundary is a local guard. This is an
+approximation of the transaction boundary in a different scheduler.
+
+**Test.** In a paired replay against 0.15.2, each of the 2,048 eleven-
+exchange histories ran with two shapes of impairment. With a successful
+immediate retry both versions requested a move in 1,981 histories. When
+each impairment lasted three missing poll/retry pairs followed by one
+clean home reply, requests fell from 2,047 to 1,981. The 66 differences
+were exactly the histories with one or two impaired exchanges. Both
+counted all 67,584 failed attempts in that second sweep. This isolates the
+trigger under synthetic home-only traffic, before applying moves. It
+cannot estimate a percentage improvement in play. See tests/adaptive.cpp.
+
+### Reuse a verified map
+
+**Verified.** Proteus sends a three-entry primary, 2, 80 map at
+0x1d2da–0x1d31e and commits it on the success path at 0x1d29c–0x1d2d0.
+Ibex handles E4 at 0x180cc–0x1810a, copying the map before checking for a
+retune. E3 schedules separate report work at 0x18122. The discovery E1
+path at 0x184a8–0x184be clears alternate entries.
+
+**Inferred and guarded.** A redundant setup E4 after a successful move
+can take radio time away from input. Reuse is limited to an existing
+confirmed map and a version-one negotiation, a matching move ACK, then a
+later fresh input on the intended channel within a move shorter than
+250 ms. The time guard is local. An ACK by itself is insufficient.
+Discovery, reconnect, uncertain negotiation, reversal and recovery
+require the usual setup. Only real setup requests count in setup totals.
+Tests in tests/ack.cpp and tests/link5.cpp cover both outcomes.
+
+### Let old channel losses expire
+
+**Verified.** Proteus adds partial evidence via 0x1d38c on the paths at
+0xa94c and 0xa9f4. The interval path at 0xaa4e–0xaa82 replaces evidence
+via 0x1d358. A periodic timer at 0xb4e4–0xb52a uses 0x1e0000 ticks
+(60 s at 32,768 Hz). Its callback at 0xb4c4–0xb4e0 multiplies 39 loss
+estimates by 0.90. See the timer paths at 0x1b924 and 0x1b7f2–0x1b882
+and the scorer at 0x96bc. The scoring weights above are unchanged.
+
+**OpenPuck adaptation.** Retain physical home-attempt counts, accumulate
+short visits and refresh the estimate after a successful home attempt
+more than 500 ms into a continuous window or after 1,024 attempts. At
+selection only, discount loss by 10% per full idle minute since the last
+evidence using fixed-point arithmetic. This avoids a new periodic task.
+The protected rollback target remains excluded. No new flash records,
+USB polling or raw packet logging are required.
+
+### What to check in the next session
+
+**Unresolved.** Fewer moves may reduce short stalls, or they may leave
+the receiver on a noisy channel too long. Compare burst-triggered moves,
+setup requests and 40–99 ms gaps per connected minute. Check freezes,
+long gaps, backup replies and the next home input separately. Glide
+calculates the new summaries from existing counts. A missing denominator
+is not a zero success rate. Keep one controller, Auto, the same CRC hold
+and timing settings, rumble, and placement. A comparison to 0.15.1 also
+includes the 0.15.2 packet ID change. Use 0.15.2 to isolate this release.
