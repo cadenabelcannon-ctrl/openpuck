@@ -86,13 +86,19 @@ static uint8_t rfConnTx(int, int, uint8_t *, int, int = 0)
 	assert(selection == POLL_CONTROL);
 	return 1;
 }
+// In the queue replay only, byte 3 is a synthetic sequence token.
+// The actual F1 parser is tested separately.
+static bool modelFreshness;
+static uint8_t modelSequence[NSLOT];
 static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
 {
 	if (!got || !ok || !rfrx[0])
 		return 0;
 	g_connReplyMs[k] = ms;
 	++g_stF1[k];
-	++g_rfHopInputReportSeq[k];
+	if (!modelFreshness || rfrx[3] != modelSequence[k])
+		++g_rfHopInputReportSeq[k];
+	modelSequence[k] = rfrx[3];
 	return 46;
 }
 #include "channel_policy.h"

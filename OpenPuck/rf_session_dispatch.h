@@ -30,6 +30,37 @@ static bool strictSwitchPolling()
 
 static bool afterAsync;
 
+// Four new polls wrap the two-bit ID just as the search can reach a
+// backup. Identical E3 bytes and ID can replay the last queued report.
+struct PollIdGuard {
+	uint8_t tag = 0, remaining = 0;
+
+	void begin(PollCycle &c)
+	{
+		if (!remaining)
+			return;
+		--remaining;
+		if (!remaining && c.firstBackup && c.tag() == tag) {
+			// The pad might also have heard the next poll while
+			// its answer was lost. Avoid both IDs on this wrap.
+			c.pid += 2;
+		}
+	}
+
+	void observe(const PollCycle &c, bool accepted, uint8_t echo,
+		     uint8_t &next)
+	{
+		if (!accepted || c.opcode != 0xe3 || (echo & 7) != c.tag())
+			return;
+		tag = c.tag();
+		remaining = c.combined ? 0 : 4;
+		// Advance from the substituted ID only if it was echoed.
+		if (c.firstBackup)
+			next = c.pid + 1;
+	}
+};
+static PollIdGuard pollIds[NSLOT];
+
 bool radioInFlight()
 {
 	return exchange.stage != ExchangeStage::Idle;
@@ -132,8 +163,10 @@ static void startAsyncPoll()
 		if (c.sampleArm == 3)
 			c.physical = 80;
 	}
-	if (!retry)
+	if (!retry) {
 		c.firstBackup = c.physical != c.channel;
+		pollIds[c.slot].begin(c);
+	}
 	PollCycle tx = exchange;
 	tx.channel = attemptChannel(tx);
 	radioBeat(exchange.stage == ExchangeStage::Poll ? 1 : 6, exchange.slot,
@@ -255,6 +288,8 @@ void rfAsyncService()
 	const bool accepted = empty || (r.reply == POLL_RECEIVED && rfrx[0] &&
 					rfrx[0] <= replyFrame::maximum &&
 					(rfrx[2] == 0xf1 || rfrx[2] == 0xf3));
+	if (!relay)
+		pollIds[k].observe(c, accepted, rfrx[1], g_pollPid[k]);
 	const bool alternate = !relay && c.physical != c.channel;
 	auto &engine = adaptive::engine();
 	// Private E3 only. An address match is a hint for the search clock,
@@ -434,6 +469,8 @@ static void rfConnStep()
 	const bool strict = strictSwitchPolling();
 	// Optional legacy announcement. D negotiates separately before E4.
 	if (g_connSt == 0) {
+		for (auto &guard : pollIds)
+			guard = PollIdGuard();
 		g_curSlot = firstUsed;
 		if (g_e7announce && !strict) {
 			uint8_t p[3] = { 0xE7, 0x00, g_e7b };
@@ -486,10 +523,13 @@ static void rfConnStep()
 	// second exchange there would overwrite the first DMA buffer.
 	if (engine == POLL_ASYNC) {
 		uint8_t live = 0;
-		for (int k = 0; k < NSLOT; ++k)
+		for (int k = 0; k < NSLOT; ++k) {
 			if (!g_slotPoweredOff[k] && g_connReplyMs[k] &&
 			    PollCycle::focus(nowMs - g_connReplyMs[k]))
 				live |= 1u << k;
+			else
+				pollIds[k] = PollIdGuard();
+		}
 		if (!seeded) {
 			seeded = true;
 			if (radioMemory.version && radioMemory.slot < NSLOT)

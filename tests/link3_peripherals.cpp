@@ -469,4 +469,5 @@ int main(int argc, char **)
 	testAuxiliary();
 	testPolicy6();
 	puts("Link6 register replay passed");
+	return 0;
 }

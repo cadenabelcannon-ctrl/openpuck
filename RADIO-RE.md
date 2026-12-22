@@ -181,3 +181,35 @@ per arm, and resets saturate at 16,383. The updated panel decodes older
 records. The per-board setting uses reserved byte 0 (C0 off, C1 on, C2
 compare, otherwise on). Archive status bytes 30–31 advertise support and
 mode. Write ID 13 uses the existing idle-only settings path.
+
+## Link12 0.15.2 • Packet ID wrap during backup search
+
+**Verified in the dispatcher.** A new D poll advances the two-bit packet
+ID. Its retry uses the same bytes and ID. After an answered bare E3 with ID
+p and three unanswered polls, the next new poll can start on a backup with
+ID p again. For identical bare polls this also repeats the CRC. The Ibex
+duplicate check described above does not include the frequency.
+
+**Inferred consequence.** If the controller missed all three requests it
+can replay the report already delivered at p. If it heard the first one
+and only the response was lost, p+1 can also be a duplicate. A replay in
+that case may have a sequence number the receiver has never seen. A high
+fresh count on a backup alone cannot establish prompt recovery.
+
+**OpenPuck experiment.** On the fourth new poll after a matching bare E3
+answer, substitute p+2 modulo four only when the ID wraps to p and the
+poll starts on a backup. The retry preserves the chosen ID. A matching
+answer advances the counter from the substituted ID. On silence the
+normal sequence continues. Each slot tracks its own wrap. Combined payloads
+do not arm this rule. No new packets, settings or archive fields are needed.
+The choice of p+2 is a receiver heuristic. Valve's choice is unresolved.
+
+**Test and prediction.** The register replay in tests/pid_wrap.cpp models
+a two-entry queue, both clock behaviors on duplicates, and separate losses
+on polls and replies. It checks for actual fresh input on both backups
+across the suite. A clean first backup can eliminate the need to visit the
+second. The model cannot determine which direction failed in a real room.
+On hardware keep channel selection, CRC hold, reply timing, rumble and
+placement constant. Compare 40–99 ms gaps per connected minute, freezes
+and episodes per minute, backup response counts, and fresh home input
+following a backup. Report a channel with zero replies as unobserved.
