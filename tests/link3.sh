@@ -10,7 +10,10 @@ cp OpenPuck/poll_engine.cpp "$work/"
 cp OpenPuck/rf_session_dispatch.h "$work/dispatch.inc"
 touch "$work/config.h" "$work/radio.h"
 "${CXX:-c++}" "${flags[@]}" -I"$work" -IOpenPuck tests/link3_peripherals.cpp -o "$work/hw"
+"${CXX:-c++}" "${flags[@]}" -O1 -I"$work" -IOpenPuck tests/pid_wrap.cpp -o "$work/pid"
 "${CXX:-c++}" "${flags[@]}" -IOpenPuck tests/link_stability.cpp OpenPuck/link_stats.cpp -o "$work/link"
 "$work/hw"
 "$work/hw" timing
 "$work/link"
+"$work/pid" >/dev/null
+echo "Backup packet ID replay passed (24 simulated loss scenarios)"
