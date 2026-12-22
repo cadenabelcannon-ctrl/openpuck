@@ -87,6 +87,7 @@ struct Timeline {
 	Migration moves;
 	bool versionSent = false, relayPending = false;
 	uint8_t requests = 0;
+	bool versionOne = false;
 	uint32_t relayUs = 0;
 	uint16_t empty = 0, emptyBackup = 0, emptyAfterRelay = 0,
 		 emptyDuringGap = 0;
@@ -113,6 +114,8 @@ struct Timeline {
 	}
 	void announced()
 	{
+		movingTo = 0;
+		versionOne = false;
 		versionSent = true;
 		if (requests < 255)
 			++requests;
@@ -121,6 +124,8 @@ struct Timeline {
 	uint16_t earliest = unknown, longestReturn = 0, versions[3] = {};
 	void discovery(uint32_t age, bool moving)
 	{
+		movingTo = 0;
+		versionOne = false;
 		++targeted;
 		deferredMoves += moving;
 		if (age < earliest)
@@ -129,6 +134,9 @@ struct Timeline {
 	uint8_t protocol(const uint8_t *payload, uint8_t len)
 	{
 		const unsigned v = len >= 2 && payload[1] <= 1 ? payload[1] : 2;
+		versionOne = versionSent && v == 1;
+		if (!versionOne)
+			movingTo = 0;
 		if (versions[v] < 65535)
 			++versions[v];
 		return v == 2 ? 255 : v;
@@ -137,16 +145,39 @@ struct Timeline {
 	uint16_t maps = 0, confirmed = 0;
 	uint8_t home = 0, tries = 0;
 	bool ready = false;
+	uint8_t movingTo = 0;
 	uint32_t sent = 0;
 	void connected(uint8_t ch, bool returning)
 	{
 		if (returning)
-			versionSent = false;
+			versionSent = versionOne = false;
 		if (home != ch || returning) {
+			if (returning || movingTo != ch)
+				movingTo = 0;
 			home = ch;
 			tries = 0;
 			ready = false;
 		}
+	}
+	// The scored E4 carries the same three entries as initial setup.
+	// Suspend backup searches until a later report verifies the target.
+	void beginMapMove(uint8_t from, uint8_t to)
+	{
+		movingTo = home == from && ready && versionSent && versionOne ?
+				   to :
+				   0;
+		if (ready)
+			tries = 0;
+		ready = false;
+	}
+	void finishMapMove(uint8_t to, bool verified, uint32_t elapsed)
+	{
+		// The trigger can already be 50 ms old. Stay inside the 300 ms
+		// live window. Setup counters only count actual setup exchanges.
+		ready = verified && elapsed < 250 && movingTo &&
+			movingTo == to && home == to && versionSent &&
+			versionOne;
+		movingTo = 0;
 	}
 	bool due(uint32_t now) const
 	{

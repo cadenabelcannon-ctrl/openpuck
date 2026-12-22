@@ -154,8 +154,8 @@ static void startAsyncPoll()
 				!e.hunt.active());
 		if (!wasExpired && e.search[c.slot].expired &&
 		    adaptive::primary(c.channel)) {
-			auto &b = e.band(c.channel);
-			b.total = b.bad = 10;
+			e.resetHistory(c.slot);
+			e.band(c.channel).penalize(millis());
 			++line.moves.expired;
 		}
 		if (c.sampleArm == 2)
@@ -384,11 +384,12 @@ void rfAsyncService()
 		startAsyncPoll();
 		return;
 	}
-	if (!empty && live && !engine.hunt.active() && !g_rfChGroupActive &&
+	if (live && !engine.hunt.active() && !g_rfChGroupActive &&
 	    c.opcode == 0xe3)
 		adaptive::engine().result(k, c.channel, updated || accepted,
 					  c.stage == ExchangeStage::Retry,
-					  alternate, millis(), c.firstBackup);
+					  alternate, millis(), c.firstBackup,
+					  empty);
 	if (got)
 		++g_chF1[0];
 	c.recovery = pollEngineFinish(k, empty || g_stF1[k] != before);
@@ -469,8 +470,10 @@ static void rfConnStep()
 	const bool strict = strictSwitchPolling();
 	// Optional legacy announcement. D negotiates separately before E4.
 	if (g_connSt == 0) {
-		for (auto &guard : pollIds)
-			guard = PollIdGuard();
+		for (int k = 0; k < NSLOT; ++k) {
+			pollIds[k] = PollIdGuard();
+			adaptive::engine().resetHistory(k);
+		}
 		g_curSlot = firstUsed;
 		if (g_e7announce && !strict) {
 			uint8_t p[3] = { 0xE7, 0x00, g_e7b };

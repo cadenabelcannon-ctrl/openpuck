@@ -168,7 +168,7 @@ static void startupStep(bool idle)
 		pick = policy.remembered;
 	if ((policy.flags & spectrum::Moves) && g_qos &&
 	    policy.bootSweeps >= 1) {
-		const uint8_t better = adaptive::engine().pick(0);
+		const uint8_t better = adaptive::engine().pick(0, now);
 		if (better)
 			pick = better;
 	}

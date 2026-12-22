@@ -23,6 +23,8 @@ inline unsigned curve(unsigned x)
 struct Band {
 	uint32_t avg = 0, peak = 0;
 	uint16_t bad = 0, total = 0;
+	uint16_t recentBad = 0, recentTotal = 0;
+	uint32_t since = 0, touched = 0;
 	void sample(uint32_t db)
 	{
 		if (!db || db > 127)
@@ -31,21 +33,60 @@ struct Band {
 		avg = avg ? (63 * avg + db) / 64 : db;
 		peak = (!peak || db < peak) ? db : (63 * peak + db) / 64;
 	}
-	void packet(bool ok)
+	void penalize(uint32_t now)
 	{
+		total = bad = 10;
+		recentTotal = recentBad = 0;
+		touched = now;
+	}
+
+	void packet(bool ok, uint32_t now = 0)
+	{
+		// A partial visit adds evidence. A complete active window
+		// replaces the old estimate, including any expiry penalty.
+		if (!recentTotal || now - touched >= 500u) {
+			since = now;
+			recentTotal = recentBad = 0;
+		}
+		touched = now;
 		if (total >= 1024) {
 			bad /= 2;
 			total /= 2;
 		}
 		++total;
-		if (!ok)
+		++recentTotal;
+		if (!ok) {
 			++bad;
+			++recentBad;
+		}
+		if ((ok && now - since > 500u) || recentTotal >= 1024) {
+			total = recentTotal;
+			bad = recentBad;
+			recentTotal = recentBad = 0;
+		}
 	}
-	unsigned cost(unsigned quiet, unsigned distance) const
+
+	unsigned loss(uint32_t now) const
+	{
+		if (!bad || !total)
+			return 0;
+		// Evaluate only at selection. With Q12 percent and <=1024
+		// attempts, both products fit in 32 bits. Even 100% falls
+		// below one whole point in 44 minutes.
+		unsigned minutes = (now - touched) / 60000u;
+		if (minutes >= 44)
+			return 0;
+		unsigned q = (100u << 12) * bad / total;
+		for (unsigned i = 0; i < minutes && q >= 4096; ++i)
+			q = q * 9 / 10;
+		return q >> 12;
+	}
+
+	unsigned cost(unsigned quiet, unsigned distance, uint32_t now = 0) const
 	{
 		unsigned db = avg >> 16;
 		return 1000u * ((distance < 17 ? 17 - distance : 0) +
-				(total ? 100u * bad / total : 0)) +
+				loss(now)) +
 		       500u * curve(quiet > db ? quiet - db : 0);
 	}
 };
@@ -114,6 +155,7 @@ struct Engine {
 	Search search[4];
 	Reconcile hunt;
 	uint16_t history[4] = {};
+	uint8_t failedHome = 0;
 	uint8_t home[4] = {}, pending = 0, blocked = 0, alternate = 0;
 	uint32_t at[4] = {}, last = 0;
 	bool attempted = false;
@@ -126,7 +168,7 @@ struct Engine {
 		if (primary(ch) || ch == 80)
 			band(ch).sample(db);
 	}
-	uint8_t pick(unsigned current)
+	uint8_t pick(unsigned current, uint32_t now = 0)
 	{
 		unsigned quiet = 0, best = UINT32_MAX;
 		for (auto &b : air)
@@ -139,7 +181,7 @@ struct Engine {
 			unsigned d = current ? (ch > current ? ch - current :
 							       current - ch) :
 					       17;
-			unsigned score = band(ch).cost(quiet, d);
+			unsigned score = band(ch).cost(quiet, d, now);
 			if (score <= best) {
 				best = score;
 				choice = ch;
@@ -147,30 +189,52 @@ struct Engine {
 		}
 		return choice;
 	}
+	void resetHistory(unsigned s)
+	{
+		history[s] = 0;
+		failedHome &= ~(1u << s);
+		pending &= ~(1u << s);
+		alternate &= ~(1u << s);
+	}
 	void result(unsigned s, uint8_t ch, bool ok, bool retry, bool backup,
-		    uint32_t now, bool firstBackup = false)
+		    uint32_t now, bool firstBackup = false, bool empty = false)
 	{
 		if (s >= 4 || !primary(ch) || move.phase != Move::Idle)
 			return;
-		if (home[s] != ch || now - at[s] >= 500) {
-			history[s] = 0;
-			pending &= ~(1u << s);
+		const unsigned bit = 1u << s;
+		if (home[s] != ch || now - at[s] >= 500u) {
+			resetHistory(s);
+			home[s] = ch;
+			at[s] = now;
 		}
-		home[s] = ch;
+		pending &= ~bit;
+		alternate &= ~bit;
+		// Score actual home attempts, including the one that forced
+		// a retry. Backup-only failures say nothing about home.
+		if (retry && !firstBackup) {
+			band(ch).packet(false, now);
+			failedHome |= bit;
+		}
+		if (!backup) {
+			band(ch).packet(ok, now);
+			if (!ok)
+				failedHome |= bit;
+		}
+		// One bit per completed exchange, even if a single fade
+		// spanned several 4 ms frames. Keep polling at full rate.
+		if (!ok)
+			return;
 		at[s] = now;
-		if (retry && !firstBackup)
-			band(ch).packet(false);
-		if (!backup)
-			band(ch).packet(ok);
-		history[s] = ((history[s] << 1) | retry) & 2047;
-		if (backup && ok)
-			alternate |= 1u << s;
-		else
-			alternate &= ~(1u << s);
-		if (ok && (backup || __builtin_popcount(history[s]) >= 3))
-			pending |= 1u << s;
-		else
-			pending &= ~(1u << s);
+		history[s] = ((history[s] << 1) | !!(failedHome & bit)) & 2047;
+		failedHome &= ~bit;
+		// A matching empty ACK ends the gap in contact, but should
+		// never by itself start a channel change.
+		if (empty)
+			return;
+		if (backup)
+			alternate |= bit;
+		if (backup || __builtin_popcount(history[s]) >= 3)
+			pending |= bit;
 	}
 	bool due(unsigned s, unsigned ch, uint32_t now) const
 	{
@@ -180,14 +244,12 @@ struct Engine {
 	void finish(bool success, uint32_t now)
 	{
 		blocked = success ? 0 : move.to;
-		if (!success) {
-			band(move.to).total = band(move.to).bad = 10;
-		}
+		if (!success)
+			band(move.to).penalize(now);
 		last = now;
 		attempted = true;
-		pending = 0;
-		for (auto &h : history)
-			h = 0;
+		for (unsigned s = 0; s < 4; ++s)
+			resetHistory(s);
 		move.phase = Move::Idle;
 	}
 };

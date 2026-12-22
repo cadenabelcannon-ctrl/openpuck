@@ -29,8 +29,60 @@ struct Ibex {
 		return delivered;
 	}
 };
+static void verifiedMap()
+{
+	const uint8_t v1[] = { 0xf3, 1 }, v0[] = { 0xf3, 0 };
+	transport::Timeline setup;
+	setup.connected(74, true);
+	setup.announced();
+	setup.started(50);
+	setup.response(true);
+	auto unknown = setup;
+	setup.protocol(v1, 2);
+	// Before a matching setup and F3, a verified move keeps normal setup.
+	auto noMap = setup;
+	noMap.ready = false;
+	for (auto t : { unknown, noMap }) {
+		t.beginMapMove(74, 52);
+		t.connected(52, false);
+		t.finishMapMove(52, true, 4);
+		assert(!t.ready && t.due(100));
+	}
+	// Re-establishing v1 later cannot revive a stale move.
+	auto returning = setup;
+	returning.beginMapMove(74, 52);
+	auto discovery = returning, changed = returning, invalid = returning,
+	     other = returning;
+	returning.connected(52, true);
+	returning.announced();
+	discovery.discovery(500, true);
+	changed.protocol(v0, 2);
+	invalid.protocol(v1, 1);
+	other.connected(56, false);
+	for (auto t : { returning, discovery, changed, invalid, other }) {
+		t.protocol(v1, 2);
+		t.connected(52, false);
+		t.finishMapMove(52, true, 4);
+		assert(!t.ready && t.due(100));
+	}
+	for (unsigned age : { 249, 250, 500 }) {
+		auto t = setup;
+		t.beginMapMove(74, 52);
+		t.connected(52, false);
+		t.finishMapMove(52, true, age);
+		assert(t.ready == (age < 250));
+		t.connected(52, true);
+		assert(!t.ready && !t.versionSent && t.due(501));
+	}
+	// A cancelled group cannot retain the map, even after target input.
+	setup.beginMapMove(74, 52);
+	setup.connected(52, false);
+	setup.finishMapMove(52, false, 4);
+	assert(!setup.ready && setup.due(100));
+}
 int main()
 {
+	verifiedMap();
 	transport::Evidence e;
 	for (uint8_t db : { 0, 64, 65, 74, 75, 127 })
 		e.sample(db, true);

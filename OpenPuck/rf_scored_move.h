@@ -7,7 +7,8 @@ static void scoredProgress(uint32_t now, bool ack = false)
 	auto &m = e.move;
 	if (m.phase == adaptive::Move::Idle || radioInFlight())
 		return;
-	auto &log = transport::stats().slot[m.slot].moves;
+	auto &line = transport::stats().slot[m.slot];
+	auto &log = line.moves;
 	auto before = m.phase;
 	auto action = m.advance(now, g_rfHopInputReportSeq[m.slot], ack);
 	if (m.phase == adaptive::Move::Reverse && before != m.phase)
@@ -32,6 +33,12 @@ static void scoredProgress(uint32_t now, bool ack = false)
 	rfLinkQualityResetWindow(m.slot);
 	if (action == adaptive::Move::Retune)
 		return;
+	// Commit requires a matched E4 ACK, then a new sequence on the
+	// destination. An ACK payload alone cannot satisfy that test.
+	line.finishMapMove(m.to,
+			   ok && m.from == g_rfChHandoffOld &&
+				   m.to == g_rfChHandoffTarget,
+			   now - g_rfChHandoffStartedMs);
 	// End the exclusive transition even if the controller was switched off.
 	// Continue checking both candidate primaries in ordinary poll slots.
 	if (before == adaptive::Move::Reverse &&
@@ -111,16 +118,18 @@ static bool scoredStart(uint32_t now)
 	if (s < 0 || !e.due(s, g_sessCh, now))
 		return false;
 	e.pending &= ~mask;
-	uint8_t t = e.pick(g_sessCh);
+	uint8_t t = e.pick(g_sessCh, now);
 	if (!t || !rfChannelGroupBegin(g_sessCh, t, mask, now, false))
 		return false;
-	auto &log = transport::stats().slot[s].moves;
+	auto &line = transport::stats().slot[s];
+	auto &log = line.moves;
 	if (e.alternate & mask)
 		++log.backup;
 	else
 		++log.burst;
 	linkStatsHandoff(mask);
 	e.move.start(s, g_sessCh, t, now);
+	line.beginMapMove(g_sessCh, t);
 	if (policy.attempts < 255)
 		++policy.attempts;
 	policy.lastFrom = g_sessCh;

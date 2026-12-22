@@ -5,6 +5,20 @@ const slice=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
 const code=src.match(/const u16=.*;/)[0]+slice('function crc32(', 'const u32le=')+
   slice('async function archivePacket(', 'function buildBackup(')+
   slice('function parseStats(', 'function gapText(');
+assert.match(html,/Panel 0\.16\.0/);
+new Function(src); // Parse the entire inline application too.
+function report(info,trace){
+ const fields={'#age7':{selectedOptions:[{textContent:'Latest'}]},
+   '#lsSavedInfo':{textContent:info},'#lsTrace':{textContent:trace}};
+ const nodes=[];
+ const element=()=>({style:{},append(child){nodes.push(child)},replaceChildren(){nodes.length=0}});
+ const view=new Function('$','document',slice('function recoverySummary(', 'function render121(')+
+   ';return {storedText,reportView}')(
+   k=>fields[k]||{textContent:''},{createElement:element});
+ const text=view.storedText();
+ view.reportView(element(),text);
+ return {text,visible:nodes.map(n=>n.textContent).filter(Boolean).join('\n')};
+}
 const writes=[];
 let ack;
 const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,restoreRadio,validateRadio}')(
@@ -27,9 +41,10 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.equal(d.saved.ch,52);
  assert.equal(d.saved.link5.flags,63);
  assert.match(d.saved.trace,/480 µs/);
- assert.doesNotMatch(d.saved.trace,/Link12 timing/);
+ assert.doesNotMatch(d.saved.trace,/Reply timing/);
  saved.set([1,2,3,9,0,0,20,1,0xc5,75],254+98);
  const timed=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(timed,/Reply timing/);
  assert.match(timed,/1500 µs/);
  assert.match(timed,/9 early closes \/ 197121 gated polls/);
  assert.match(timed,/276 valid F1 replies over 96 bytes/);
@@ -69,6 +84,13 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.match(trace,/Ch 2 · 3 \/ 1 \/ 1/);
  assert.match(trace,/Ch 80 · 4 \/ 0 \/ 0/);
  assert.match(trace,/Channel lock · Auto/);
+ const legacy=report('0 min 30 s connected · Stutters 4 · Freezes 2',trace);
+ assert.match(legacy.text,/Short hitches \(40–99 ms\) \/ connected min · 4\.00/);
+ assert.match(legacy.text,/Backup Ch 2 · fresh \/ valid · 1 \/ 1 · 100\.00%/);
+ assert.match(legacy.text,/Backup Ch 80 · fresh \/ valid · No samples/);
+ assert.doesNotMatch(legacy.visible,/Return to home/);
+ assert.doesNotMatch(legacy.text,/After Ch/);
+ assert.doesNotMatch(report('2 min connected · Stutters 0 · Freezes 0',d.saved.trace).visible,/Backup channels/);
  saved.fill(0,427);
  saved[408]=22;
  saved.set([3,0,2,0],427);
@@ -104,5 +126,37 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  assert.match(recovery,/3 searches .*7 probes .*old primary 1 .*new primary 2/);
  assert.match(recovery,/combined rumble polls 50/);
  assert.doesNotMatch(recovery,/Link8 probe/);
+ // Link12 and Link13 store the same rotation and evidence records.
+ saved.fill(0,407);
+ saved.set([5,46],407);
+ saved.set([10,46],455);
+ saved.set([3,1,0],503);
+ const words=(at,...values)=>values.forEach((v,i)=>new DataView(saved.buffer).setUint16(at+2*i,v,true));
+ words(415,8987,1982,164,7005,1671,3,684,666);
+ words(439,1172,62,164,5,1111,1,3,1);
+ const current=(await api.readLinkStats(saved)).saved.trace;
+ assert.match(current,/E4 map setup · 684 sent · 666 matching replies/);
+ assert.match(current,/Channel migrations/);
+ const modern=report('75 min 1 s connected · Stutters 693 · Freezes 63 · Longest stutter 290 ms',current);
+ assert.ok(modern.text.includes(current)); // Leave every raw line available.
+ assert.match(modern.text,/Short hitches \(40–99 ms\) \/ connected min · 8\.40/);
+ assert.match(modern.text,/Backup Ch 2 · fresh \/ valid · 164 \/ 1982 · 8\.27%/);
+ assert.match(modern.text,/After Ch 80 · next home poll within 8 ms of backup poll start · fresh \/ checked · 1 \/ 3 · 33\.33%/);
+ assert.match(modern.visible,/Short hitches \/ min\n8\.40/);
+ assert.match(modern.visible,/Ch 80\n3 \/ 1671 · 0\.18%/);
+ assert.match(modern.visible,/After Ch 2\n5 \/ 164 · 3\.05%/);
+ assert.equal(modern.visible.match(/After Ch /g).length,2);
+ words(415,65535,65535,65535,0,0,0);
+ words(439,0,0,65535,400,0,0,0,0);
+ const limited=(await api.readLinkStats(saved)).saved.trace;
+ const capped=report('99 min 0 s connected · Stutters 65535 · Freezes 12',limited);
+ assert.match(capped.text,/connected min · Counter limit/);
+ assert.match(capped.text,/100\.00% \(first 65535 attempts\)/);
+ assert.match(capped.visible,/0\.61% \(first 65535 checks\)/);
+ assert.match(capped.visible,/After Ch 80\nNo samples/);
+ const empty=report('0 min 0 s connected · Stutters 0 · Freezes 0',limited);
+ assert.match(empty.visible,/Short hitches \/ min\nNo samples/);
+ assert.doesNotMatch(empty.text+empty.visible,/NaN|Infinity/);
+ assert.equal(writes.length,4);
  console.log('Archived session and radio clone round trip passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
