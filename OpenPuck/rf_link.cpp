@@ -5,7 +5,7 @@
 #include "poll_engine.h"
 #include "radio_scheduler.h"
 #include "channel_manager.h"
-#include "mode_switch_pro.h"
+#include "stream_output.h"
 #include "bonds.h"
 #include "config.h"
 #include "triton.h"
@@ -137,7 +137,7 @@ static_assert(RF_CHANNEL_HISTORY_POOL_COUNT == spectrum::bands,
 	      "RF channel list");
 static const auto &g_recoveryChannelPool = spectrum::pool;
 static spectrum::Control policy;
-static bool strictSwitchPolling();
+static bool scheduledPolling();
 static PollCycle exchange;
 static bool armSurvey(uint8_t ch);
 static void finishAuxiliary(const ExchangeResult &r);
@@ -426,6 +426,15 @@ static uint32_t g_rfHopInputSeq[NSLOT] = {};
 #define RF_CHANNEL_HANDOFF_INPUT_REPORT_FRESH_MS 100u
 static uint32_t g_rfHopInputReportSeq[NSLOT] = {};
 static unsigned long g_rfHopInputLastReportMs[NSLOT] = {};
+bool hasRecentControls(int slot, uint32_t now, uint32_t window)
+{
+	if (slot < 0 || slot >= NSLOT || !g_slot[slot].used ||
+	    !g_connReplyMs[slot] ||
+	    now - uint32_t(g_connReplyMs[slot]) >= window)
+		return false;
+	return !scheduledPolling() ||
+	       PollCycle::inputCurrent(now, g_rfHopInputLastReportMs[slot]);
+}
 static unsigned long g_rfHopInputNeutralSinceMs[NSLOT] = {};
 static uint8_t g_rfChHandoffWaitReason = RF_RECOVERY_WAIT_NONE;
 static uint16_t g_rfChHandoffNeutralMs = 0;
@@ -574,7 +583,7 @@ void rfLinkTask()
 	rfStartupChannelTask();
 	const bool completed = afterAsync;
 	if (!afterAsync && g_connOn && millis() - g_connCooldown > 2500 &&
-	    !owner.run(strictSwitchPolling() ? Grant::Async : Grant::Control,
+	    !owner.run(scheduledPolling() ? Grant::Async : Grant::Control,
 		       rfConnStep))
 		return;
 	afterAsync = false;
@@ -583,7 +592,7 @@ void rfLinkTask()
 		// real puck's per-hop-cycle announce) to stay synced and keep answering polls at full rate; suppressing it
 		// drops the reply rate from ~210/s to ~38/s. Paused only during the post-disconnect cooldown so a controller
 		// that's powering off isn't immediately re-woken/reconnected.
-		if (!strictSwitchPolling() && g_rfHost &&
+		if (!scheduledPolling() && g_rfHost &&
 		    millis() - g_connCooldown > 2500) {
 			bool connNow = anySlotLinkUp();
 			// The compatibility path advertises each address.
@@ -639,18 +648,23 @@ void rfLinkTask()
 			bool up = g_slot[s].used && g_connReplyMs[s] != 0 &&
 				  (millis() - g_connReplyMs[s] < 300u);
 			// An ACK proves contact but cannot extend the life of held controls.
-			if (pollAsyncSelected())
+			if (scheduledPolling())
 				up = up && PollCycle::inputCurrent(
 						   millis(),
 						   g_rfHopInputLastReportMs[s]);
 			if (wasUp[s] && !up) {
+				streamClear(s);
 				memset(&g_in[s], 0, sizeof g_in[s]);
 				tritonTimestamp47Reset((uint8_t)s);
-				g_lastInputRid[s] = 0;
+				// Duplicate data must not reassert the released buttons.
+				// A genuine RF disconnect resets sequence identity below.
 				if (g_active)
 					g_active->onReport45(s, neutral45, true,
 							     sizeof neutral45);
 			}
+			if (!up && (!scheduledPolling() || !g_connReplyMs[s] ||
+				    millis() - g_connReplyMs[s] >= 300u))
+				g_lastInputRid[s] = 0;
 			wasUp[s] = up;
 		}
 	}
@@ -731,7 +745,7 @@ void rfLinkTask()
 	});
 	rfLinkQualityTask();
 	channelTask();
-	if (!strictSwitchPolling() || g_ambientSurveyManual ||
+	if (!scheduledPolling() || g_ambientSurveyManual ||
 	    rfJournalBuilderActive())
 		owner.run(Grant::Maintenance, rfAmbientSurveyTask);
 	if (g_connOn && millis() - g_stMs >= 1000) {
@@ -785,6 +799,6 @@ void rfLinkTask()
 		g_chF1[0] = g_chF1[1] = g_chF1[2] = 0;
 		g_stMs = millis();
 	}
-	if (completed && strictSwitchPolling() && pollAsyncSelected())
+	if (completed && scheduledPolling() && pollAsyncSelected())
 		owner.run(Grant::Async, scheduleAuxiliary);
 }

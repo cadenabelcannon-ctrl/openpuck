@@ -7,8 +7,7 @@
 #include "rf_link.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
-#include "link_stats.h"
-#include "poll_engine.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Adafruit_LittleFS.h>
 #include <InternalFileSystem.h>
@@ -141,7 +140,6 @@ static uint32_t codeToJc(uint8_t c, uint32_t fA, uint32_t fB, uint32_t fX,
 // subcommand-reply FIFO), per-slot reply queue indices, per-slot last-stream millis, per-slot MAC, and
 // per-slot user-cal SPI mirror.
 static Adafruit_USBD_HID g_swPro[NSLOT];
-static unsigned long g_swProLastMs[NSLOT] = { 0 };
 // 0 until the host's subcommand 0x03 selects 0x30 -> THEN we stream input
 static uint8_t g_swProReportMode[NSLOT] = { 0 };
 static uint8_t g_jcTimer[NSLOT] = { 0 };
@@ -412,12 +410,8 @@ static uint8_t jcBatteryNibble(uint8_t bond)
 		cap = 0; // empty
 	return (uint8_t)(cap << 1); // -> 0,2,4,6,8 (even; leaves bit4 clear)
 }
-static Link3Buttons changes[NSLOT];
-static Link3Pacer pace[NSLOT];
-static uint32_t received[NSLOT];
-static bool unqueued[NSLOT];
 
-static uint32_t mappedButtons(uint8_t bond)
+uint32_t switchProButtons(uint8_t bond)
 {
 	uint32_t b = g_in[bond].buttons;
 	// QAM (3 dots) remap -> applied via codeToJc below like a back paddle (so Capture(18)/any target work).
@@ -477,22 +471,12 @@ static uint32_t mappedButtons(uint8_t bond)
 	return jc;
 }
 
-void switchProCapture(uint8_t bond, uint32_t receivedUs)
-{
-	if (changes[bond].push(mappedButtons(bond), receivedUs))
-		link3Overflow(bond);
-	received[bond] = receivedUs;
-	unqueued[bond] = true;
-}
-
 static void jcInputPrefix(uint8_t slot, uint8_t *out, bool stream = false)
 {
 	const uint8_t bond = jcBondOf(slot);
-	uint32_t jc = mappedButtons(bond);
-	// Subcommand replies may be built from the USB callback. Only
-	// the main loop's 0x30 stream consumes pending input transitions.
-	if (stream && pollAsyncSelected())
-		jc = changes[bond].pop(jc, pollAsyncClock());
+	// A USB callback may build subcommand replies. Only the timed
+	// input stream consumes pending digital transitions.
+	uint32_t jc = stream ? streamButtons(bond) : switchProButtons(bond);
 	out[0] = g_jcTimer[slot]++;
 
 	// bat_con byte: [7:5]=capacity, bit4=charging, bit0=host_powered (see jcBatteryNibble). The controllers are
@@ -970,9 +954,6 @@ void SwitchProController::mountSlots(uint8_t k)
 		// Each re-enumeration restarts the host handshake -- clear this USB slot's gate + reply FIFO so we
 		// don't stream 0x30 before the (new) host has re-selected report mode.
 		g_swProReportMode[u] = 0;
-		pace[u].valid = false;
-		changes[jcBondOf(u)].reset();
-		unqueued[jcBondOf(u)] = false;
 		g_jcQh[u] = g_jcQt[u] = 0;
 		// reset the rumble decoder + relay dedup so a stale amplitude from a
 		// prior session can't carry across the reconnect
@@ -1011,27 +992,11 @@ void SwitchProController::service(bool maintenance)
 		if (g_swProReportMode[s] != 0x30)
 			continue;
 		const uint8_t bond = jcBondOf(s);
-		if (pollAsyncSelected()) {
-			if (!pace[s].due(pollAsyncClock()))
-				continue;
-		} else {
-			pace[s].valid = false;
-			changes[bond].reset();
-			unqueued[bond] = false;
-			if (millis() - g_swProLastMs[s] < USB_STREAM_MS)
-				continue;
-		}
-		g_swProLastMs[s] = millis();
+		if (!streamDue(s))
+			continue;
 		uint8_t p[63];
 		switchProBuild((uint8_t)s, p);
 		usbTxHid(&g_swPro[s], 0x30, p, sizeof p);
-		linkStatsUsbQueued(bond, millis());
-		if (unqueued[bond]) {
-			const uint32_t queueUs = pollAsyncClock();
-			const uint32_t age = queueUs - received[bond];
-			transport::stats().slot[bond].queued(age, queueUs);
-			link3Queued(bond, age);
-			unqueued[bond] = false;
-		}
+		streamQueued(bond);
 	}
 }

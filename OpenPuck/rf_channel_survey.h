@@ -21,7 +21,7 @@ static void policyMasks(uint16_t &avoid, uint16_t &good)
 {
 	for (unsigned i = 0; i < spectrum::bands; i++) {
 		const auto grade = rfChannelHistoryDesignation(i);
-		if ((strictSwitchPolling() && spectrum::pool[i] == 80) ||
+		if ((scheduledPolling() && spectrum::pool[i] == 80) ||
 		    grade == RF_CHANNEL_POOR ||
 		    rfRecoveryTargetFailed(spectrum::pool[i]))
 			avoid |= 1u << i;
@@ -103,7 +103,7 @@ static void policyStartup()
 		policy.resetWindow(g_sessCh, millis());
 		return;
 	}
-	if (!strictSwitchPolling() || !g_rfHost || !g_connOn ||
+	if (!scheduledPolling() || !g_rfHost || !g_connOn ||
 	    g_rfChGroupActive || rfJournalBuilderActive())
 		return;
 	const uint32_t start = millis();
@@ -124,7 +124,7 @@ static void startupStep(bool idle)
 	if (!sweeping)
 		return;
 	uint32_t now = millis();
-	if (!idle || !strictSwitchPolling() || g_rfChGroupActive ||
+	if (!idle || !scheduledPolling() || g_rfChGroupActive ||
 	    rfJournalBuilderActive()) {
 		sweeping = false;
 		return;
@@ -195,7 +195,7 @@ static void finishSurvey(unsigned ch, uint8_t db, uint32_t now)
 
 static void policyBackground()
 {
-	if (!(policy.flags & spectrum::Background) || !strictSwitchPolling() ||
+	if (!(policy.flags & spectrum::Background) || !scheduledPolling() ||
 	    !pollAsyncSelected() || !policy.hasInput ||
 	    policy.current != g_sessCh || policy.owner >= NSLOT ||
 	    g_slotPoweredOff[policy.owner] || policyScanFaults >= 3 ||

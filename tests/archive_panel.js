@@ -5,7 +5,7 @@ const slice=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
 const code=src.match(/const u16=.*;/)[0]+slice('function crc32(', 'const u32le=')+
   slice('async function archivePacket(', 'function buildBackup(')+
   slice('function parseStats(', 'function gapText(');
-assert.match(html,/Panel 0\.16\.0/);
+assert.match(html,/Panel 0\.17\.0/);
 new Function(src); // Parse the entire inline application too.
 function report(info,trace){
  const fields={'#age7':{selectedOptions:[{textContent:'Latest'}]},
@@ -21,7 +21,7 @@ function report(info,trace){
 }
 const writes=[];
 let ack;
-const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,restoreRadio,validateRadio}')(
+const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,restoreRadio,validateRadio,runMode}')(
  async bytes=>{writes.push(bytes);ack=new Uint8Array(210);ack.set([bytes[1],bytes[2],1]);},
  async m=>{assert.equal(m,0xb9);return ack;});
 (async()=>{
@@ -39,6 +39,23 @@ const api=new Function('send','readFrame',code+'; return {crc32,readLinkStats,re
  const d=await api.readLinkStats(saved);
  assert.equal(d.saved.cycles[3],215);
  assert.equal(d.saved.ch,52);
+ assert.equal(api.runMode(d.saved),4);
+ // Link14 stores the source in trace byte 7. A plain 0 is a legacy
+ // Switch record. Steam must be distinguishable when read from any mode.
+ for(let mode=0;mode<=12;mode++){
+   saved[29]=0xa0|mode;
+   const recorded=(await api.readLinkStats(saved)).saved;
+   assert.equal(api.runMode(recorded),mode);
+   if([0,1,3,10].includes(mode)){
+     assert.match(recorded.trace,/USB queue timing unavailable/);
+     assert.doesNotMatch(recorded.trace,/button queue overflows|sample to USB queue|No Switch reports/);
+   }else{
+     assert.match(recorded.trace,/Latest RF sample to USB queue/);
+   }
+ }
+ saved[29]=0xad;
+ assert.equal(api.runMode((await api.readLinkStats(saved)).saved),null);
+ saved[29]=0;
  assert.equal(d.saved.link5.flags,63);
  assert.match(d.saved.trace,/480 µs/);
  assert.doesNotMatch(d.saved.trace,/Reply timing/);

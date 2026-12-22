@@ -23,4 +23,4 @@ class SwitchProController : public IController {
 	void mountSlots(uint8_t k) override;
 };
 extern SwitchProController g_switchPro;
-void switchProCapture(uint8_t bond, uint32_t receivedUs);
+uint32_t switchProButtons(uint8_t bond);

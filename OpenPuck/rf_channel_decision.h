@@ -37,7 +37,7 @@ static void channelTask()
 			    g_qos && g_channelPolicyFeeding &&
 			    !rfJournalBuilderActive() &&
 			    !g_ambientSurveyManual && !g_ambientSurveyRunning;
-	const bool smart = strictSwitchPolling();
+	const bool smart = scheduledPolling();
 	uint8_t mask = rfChannelLiveMask(now);
 	bool group = mask & (mask - 1);
 	uint8_t t = smart && canAct &&

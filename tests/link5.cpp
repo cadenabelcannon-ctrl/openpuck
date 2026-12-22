@@ -88,7 +88,7 @@ static uint8_t cfgExtRead(int k)
 {
 	return k == 5 ? setting : hops;
 }
-static bool strictSwitchPolling()
+static bool scheduledPolling()
 {
 	return true;
 }

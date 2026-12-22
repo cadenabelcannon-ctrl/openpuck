@@ -743,19 +743,20 @@ void SteamPuckController::onReport45(int slot, const uint8_t *rep, bool fresh,
 		// cadence (not once per slot, which would multiply the output rate). g_in[] is populated by the
 		// per-slot decode for BOTH report 0x45 and the beta 0x42 (byte-identical front section), so
 		// lizard works on new-firmware controllers too without reading rep[] here.
-		// Gate on the lowest RECENTLY-REPLYING slot, not merely the lowest bonded one: a bonded-but-
+		// Gate on the lowest slot supplying recent controls, not merely the lowest bonded one: a bonded-but-
 		// offline low slot (e.g. a stale/phantom bond from a cloned backup) must not starve lizard when
 		// a higher slot is the live controller (main's #98 fix -- do not regress it). onReport45 only
 		// runs for a slot that just decoded a report, so the reporting slot is itself connected.
 		unsigned long now = millis();
 		int lizSlot = -1;
 		for (int s = 0; s < NSLOT; s++)
-			if (g_slot[s].used && g_connReplyMs[s] &&
-			    (now - g_connReplyMs[s]) < 1200u) {
+			if (hasRecentControls(s, now, 1200u)) {
 				lizSlot = s;
 				break;
 			}
-		if (slot == lizSlot)
+		// Synthetic neutral after the last input expires must also
+		// release mouse buttons and held keys on the shared HID.
+		if (slot == lizSlot || lizSlot < 0)
 			rfLizard(&hid[0], &hid[0], 0x40, 0x41);
 	} else {
 		// body length after the id byte, clamped to the descriptor's declared size for this report id

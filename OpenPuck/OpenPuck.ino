@@ -33,6 +33,7 @@ using namespace Adafruit_LittleFS_Namespace;
 #include "haptics.h"
 #include "rf_link.h"
 #include "mode_switch_pro.h"
+#include "stream_output.h"
 #include "puck_hid.h" // puckCmdLogDrain()
 #include "rf_diag.h"
 #include "webusb_config.h"
@@ -98,6 +99,7 @@ void usbReenumerate(uint8_t k)
 	USBDevice.setSerialDescriptor(g_usbSerial);
 	if (s_dynWantWakeMouse)
 		wakeHidAddInterface(); // HID instance 0
+	streamReset();
 	g_active->mountSlots(
 		k); // mode's fixed HIDs (if any) + k slot interfaces
 	if (s_dynWantWebusb)
@@ -468,7 +470,13 @@ void loop()
 		radioInFlight,
 		[]() {
 			rfAsyncService();
-			g_switchPro.service(false);
+			// Only the active HID stream may run with DMA leased.
+			// Push modes deliver in onReport45. Their normal task
+			// may change state or process host commands.
+			if (g_usbMode == MODE_SW_PRO)
+				g_switchPro.service(false);
+			else if (g_active && streamMode(g_usbMode))
+				g_active->task();
 		},
 		foreground, rfLinkTask, maintenance);
 	usbTxPump();

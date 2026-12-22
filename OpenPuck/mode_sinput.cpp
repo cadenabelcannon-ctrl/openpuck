@@ -9,6 +9,7 @@
 #include "rf_link.h" // g_battery / g_batteryState
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <string.h>
@@ -114,7 +115,6 @@ static const uint8_t SIN_HID_DESC[] = {
 #define SIN_PLUG_ON_BATTERY 4
 
 static Adafruit_USBD_HID g_sin[NSLOT];
-static unsigned long g_sinLastMs[NSLOT] = { 0 };
 
 // Set by the host's FEATURES command in the usbd callback, answered from task() in loop context (the reply is
 // an INPUT report, and every device->host send in this firmware goes through the usb_tx queue).
@@ -188,7 +188,7 @@ static void sinBuildFeatures(uint8_t slot, uint8_t out[SIN_REPLEN])
 static void sinBuild(uint8_t bond, uint8_t out[SIN_REPLEN])
 {
 	const PuckInput &in = g_in[bond];
-	uint32_t b = in.buttons;
+	uint32_t b = streamButtons(bond);
 	memset(out, 0, SIN_REPLEN);
 	// EChargeState (0x43 body[0]): 2 = charging, 4 = charge complete; anything else reads as discharging.
 	uint8_t st = g_batteryState[bond];
@@ -374,13 +374,11 @@ void SInputController::task()
 			sinBuildFeatures(u, p);
 			usbTxHid(&g_sin[u], SIN_RID_CMDIN, p, sizeof p);
 		}
-		if (millis() - g_sinLastMs[u] < USB_STREAM_MS)
-			continue;
 		int bond = g_usbToBond[u];
-		if (bond < 0)
+		if (bond < 0 || !streamDue(u))
 			continue;
-		g_sinLastMs[u] = millis();
 		sinBuild((uint8_t)bond, p);
 		usbTxHid(&g_sin[u], SIN_RID_INPUT, p, sizeof p);
+		streamQueued(bond);
 	}
 }

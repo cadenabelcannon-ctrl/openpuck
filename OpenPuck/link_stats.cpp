@@ -111,7 +111,7 @@ void linkStatsHandoff(uint8_t mask)
 			s_slot[k].handoff = true;
 }
 
-// The Switch task checks endpoint readiness before queueing a 0x30.
+// Streaming HID modes check endpoint readiness before queuing input.
 // This measures gaps producing reports, not host receipt or display time.
 void linkStatsUsbQueued(uint8_t slot, uint32_t now)
 {

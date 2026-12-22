@@ -504,7 +504,8 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
    <section id="guide121"><h2>Using OpenPuck</h2>
     <h3>Connect over USB</h3><p>Open this file in desktop Chrome or Edge. Click Connect device and choose the puck. If it’s missing, close other configurator tabs, check your data cable and reconnect.</p>
     <h3>Update a Pro Micro</h3><p>Export a backup, then choose Firmware → UF2 drive. Copy the matching Pro Micro .uf2 onto the drive. Wait for the board to restart, then reconnect and check the build number.</p>
-    <h3>Record a Switch run</h3><p>In Switch Pro + gyro mode, hold Steam + Y for two seconds. Leave the puck powered for at least ten seconds with all controllers off. Reconnect and check the duration in Sessions. Overview starts over on each boot.</p>
+    <h3>Save a session</h3><p>Link14 saves sessions in any USB mode. Earlier builds require Switch Pro + gyro. Hold Steam + Y for two seconds, then leave the puck powered for at least ten seconds with all controllers off. Reconnect and check the USB mode and duration in Sessions.</p>
+    <h3>Return to the panel</h3><p>Xbox 360, PS3 and clean PlayStation modes disconnect the panel. After saving, turn the controller back on, hold all four back paddles and press A to switch to Steam. Reconnect in Chrome to read the saved session.</p>
    </section>
   </dialog>
   <!-- holds the clone section while no OpenPuck is connected (the Backup & clone card is hidden then) -->
@@ -556,12 +557,11 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
       <h2>USB mode</h2>
       <p class="lede">What the puck shows up as when it's plugged in. Switching reboots it (about 2 seconds).</p>
       <div class="modegroups">
-        <div><div class="colhead">Consoles</div>
+        <div><div class="colhead">Xbox, Switch &amp; PS3</div>
           <div class="modes">
             <button data-mode="4" class="modebtn">Switch Pro + gyro</button>
             <button data-mode="2" class="modebtn">Switch (HORIPAD)</button>
             <button data-mode="1" class="modebtn">Xbox 360</button>
-            <button data-mode="5" class="modebtn">PS5 DualSense</button>
             <button data-mode="9" class="modebtn">PS3 (DualShock 3)</button>
             <button data-mode="10" class="modebtn">Original Xbox</button>
           </div></div>
@@ -569,6 +569,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
           <div class="modes">
             <button data-mode="0" class="modebtn">Steam (puck)</button>
             <button data-mode="3" class="modebtn">Lizard (always)</button>
+            <button data-mode="5" class="modebtn">DualSense (PC)</button>
             <button data-mode="6" class="modebtn">HID gyro (DS4)</button>
             <button data-mode="11" class="modebtn">DirectInput (sims)</button>
             <button data-mode="12" class="modebtn">SInput (SDL native)</button>
@@ -578,7 +579,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
         <button id="persistMode">off</button>
         <span class="note">Off: always starts in Steam mode. On: starts in the mode you last picked.</span>
       </div>
-      <details class="more"><summary>About the modes</summary><p class="note">Switching reboots the puck and re-enumerates USB (~2 s). WebUSB works in every mode, including Steam/Lizard with Steam running (Chrome claims the vendor interface; Steam keeps the HID slots). Switch HORIPAD + WebUSB is PC-only. Original Xbox emulates one Microsoft Controller S and uses the Xbox mapping tab; LB/RB become White/Black. It's for a real Original Xbox console — a PC needs a driver for the original Xbox controller to see it as a gamepad.</p><p class="note"><b>DirectInput</b> is for flight/space sims: every analog input is live at once, split over two joysticks (#1 sticks + triggers + 26 buttons, #2 trackpads + gyro). Trackpad axes hold their last position and re-centre on a pad click. <b>SInput</b> is the open SDL-native protocol — SDL3 / Steam Input read sticks, both analog triggers, gyro, both trackpads and battery from it natively, with rumble back from the host.</p></details>
+      <details class="more"><summary>About the modes</summary><p class="note">DualSense modes emulate a controller on a computer. This firmware does not connect directly to a PS5 console. Xbox 360, PS3 and the clean PlayStation modes disconnect the panel. To reconnect, hold all four paddles and press A to return to Steam. Select clean modes using the D-pad shortcuts. Switch HORIPAD with WebUSB is for computers. Original Xbox emulates one Microsoft Controller S and uses the Xbox mapping tab. LB/RB become White/Black. It's for a real Original Xbox console — a PC needs a driver for the original Xbox controller to see it as a gamepad.</p><p class="note"><b>DirectInput</b> is for flight/space sims: every analog input is live at once, split over two joysticks (#1 sticks + triggers + 26 buttons, #2 trackpads + gyro). Trackpad axes hold their last position and re-centre on a pad click. <b>SInput</b> is the open SDL-native protocol — SDL3 / Steam Input read sticks, both analog triggers, gyro, both trackpads and battery from it natively, with rumble back from the host.</p></details>
     </div>
 
     <div class="card wide hide" id="profilesCard">
@@ -688,7 +689,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
       <h3>Other update methods</h3><p>For Raytac, use the command bundled with the Raytac kit. The beta panel updater has separate compatibility checks.</p>
       <button id="goBeta">Panel updater · Beta</button>
     </div>
-    <div class="card wide" id="noSessions" data-part="Sessions"><h2>Saved Switch sessions</h2><p class="lede">Waiting for session data. Saved runs require firmware with session support. You can also open a report from a previous run.</p><button id="previousRun">Open report</button></div>
+    <div class="card wide" id="noSessions" data-part="Sessions"><h2>Saved sessions</h2><p class="lede">Waiting for session data. Saved runs require firmware with session support. You can also open a report from a previous run.</p><button id="previousRun">Open report</button></div>
     <div class="card wide hide" id="qualityCard">
      <div data-part="Overview">
       <h2>Connection quality <small class="sub121">Live · current boot</small></h2>
@@ -721,6 +722,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
       <section id="radioQuick" class="hide">
  <div class="row"><button class="primary" id="normal7">Normal</button><button id="performance7">D only</button><span class="chip" id="result7"></span></div>
  <p class="note" id="status7" role="status"></p>
+ <p class="note" id="radioScope"></p>
  <section id="crcTest" class="hide">
    <div class="row setting">
     <label for="crcChoice">Home CRC hold</label>
@@ -737,9 +739,9 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
      <button id="saveChannel" class="primary">Save for next boot</button>
    </div>
    <p id="channelStatus" class="note" role="status"></p>
-   <p class="note">Turn controllers off to save, then unplug and reconnect the puck. A lock pauses channel changes on this board in Switch Pro + gyro mode. Adaptive retries still work. Choose Auto and save to resume channel changes on the next boot.</p>
+   <p class="note">Turn controllers off to save, then unplug and reconnect the puck. A lock pauses channel changes <span id="lockScope">in Switch Pro + gyro mode</span>. Adaptive retries still work. Choose Auto and save to resume channel changes on the next boot.</p>
  </div>
- <p class="note">New Switch Pro setups default to D with emergency recovery enabled. Existing A selections stay on A. Normal uses measured channel changes and variable retry delays with recovery enabled. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
+ <p class="note">New setups default to D with emergency recovery enabled. Existing A selections stay on A. Normal uses measured channel changes and variable retry delays with recovery enabled. D only keeps the same radio settings with automatic switching to A disabled. Apply either with controllers off.</p>
  </section>
  <details id="advanced7" open><summary>Advanced radio settings</summary>
  <div class="row setting" id="l5Legacy">
@@ -756,14 +758,14 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
 </div>
 <p class="note" id="l5Hint" aria-live="polite"></p>
           <div class="row"><button id="l5Auto" class="primary">Cabinet Auto</button><button id="l5NoHop">Retry + scan only</button><button id="l5Base">Extras off</button></div>
-          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Link9 scans 39 channels at power-up. Charts show the 14 journal channels.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Reply timing<small>Checks for a reply address early and varies retry delays. Turn off for full waits and immediate retries.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Reply timing"></button></label><label for="l5b32"><span>Measured channel moves<small>With one controller, a backup reply can trigger a move. Link13 also checks whether at least 3 of the last 11 completed exchanges needed a retry. Link12 counted polls, including unanswered ones.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Group trials check delivery. Single-controller migration always requires fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
+          <div class="l5options"><label for="l5b1"><span>Startup scan<small>Link9 scans 39 channels at power-up. Charts show the 14 journal channels.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b1" aria-label="Startup scan"></button></label><label for="l5b2"><span>Background scan<small>Sample when the next poll has room.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b2" aria-label="Background scan"></button></label><label for="l5b4"><span>Reply timing<small>Checks for a reply address early and varies retry delays. Turn off for full waits and immediate retries.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b4" aria-label="Reply timing"></button></label><label for="l5b32"><span>Measured channel moves<small>With one controller, a backup reply can trigger a move. Starting with Link13, a move can also follow retries on at least 3 of the last 11 completed exchanges. Link12 counted polls, including unanswered ones.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b32" aria-label="Measured channel moves"></button></label><label for="l5b8"><span>Return if worse<small>Group trials check delivery. Single-controller migration always requires fresh input.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b8" aria-label="Return if worse"></button></label><label for="l5b16"><span>Remember a good channel<small>Save with Steam + Y for the next boot.</small></span><button type="button" role="switch" aria-checked="false" class="tog" id="l5b16" aria-label="Remember a good channel"></button></label></div>
           <p class="note">Changes save immediately. Startup scan and channel memory apply on the next boot. Standard loss recovery stays active in all presets. With extras off, a missed poll can still retry immediately.</p>
           <div class="colhead">Current boot · Radio conditions</div>
           <div id="l5Live" class="l5Plot"></div><div class="note" id="l5LiveInfo"></div>
         </section>
         <div id="lsEngineBox" class="hide">
           <div class="row setting" style="flex-wrap:wrap">
-            <label style="width:auto;flex-basis:auto" for="lsEngine">Switch Pro polling</label>
+            <label style="width:auto;flex-basis:auto" for="lsEngine" id="pollScope">Controller polling</label>
             <select id="lsEngine" style="max-width:100%">
               <option value="0">A · PID fix only</option>
               <option value="1">B · Hardware turnaround</option>
@@ -771,7 +773,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
               <option value="3" id="lsLink3" disabled hidden>D · Link3 asynchronous</option>
             </select>
           </div>
-          <div class="chips" id="lsSetup" aria-label="Switch test setup"></div>
+          <div class="chips" id="lsSetup" aria-label="Radio setup"></div>
           <p class="note" id="lsEngineState"></p>
           <div id="lsDInfo" class="hide" style="border-left:3px solid var(--acc);padding-left:14px;margin:12px 0">
             <strong id="l4Title">D · Radio experiment</strong>
@@ -787,7 +789,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
  </div>
  <textarea id="liveRunText" class="hide" rows="6" readonly style="width:100%;margin-top:8px" aria-label="Current run for manual copying"></textarea>
  </div><div data-part="Sessions">
- <h2>Saved Switch sessions <small class="sub121">On device</small></h2>
+ <h2>Saved sessions <small class="sub121">On device</small></h2>
  <p class="lede">These are stored runs. Check the duration before sharing. For the current boot, use Overview → Copy current run.</p>
  <p id="saveResult" class="note" role="status"></p>
  <div class="row hide" id="archive7"><label for="age7">Session</label><select id="age7">
@@ -802,19 +804,19 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
           </div>
           <div id="lsSavedInfo" style="line-height:1.55;margin-top:8px"></div>
           <div id="lsSavedGaps" class="note"></div>
-          <section class="hide" id="l5Result"><div class="colhead" style="margin-top:16px">Saved Switch session · Radio conditions</div><div id="l5Plot" class="l5Plot"></div><div class="note">Taller bars indicate quieter measured conditions. The outline marks the final channel. Values are background energy in dBm. A dash means insufficient recent measurements.</div></section>
+          <section class="hide" id="l5Result"><div class="colhead" style="margin-top:16px">Saved session · Radio conditions</div><div id="l5Plot" class="l5Plot"></div><div class="note">Taller bars indicate quieter measured conditions. The outline marks the final channel. Values are background energy in dBm. A dash means insufficient recent measurements.</div></section>
           <div id="insights"></div><details class="more" id="traceDetails"><summary>Full diagnostic report</summary><div id="lsTrace" class="note" style="white-space:pre-line;overflow-wrap:anywhere"></div></details>
         </div>
         <div class="row" style="gap:8px">
-          <button id="lsImport" class="primary hide">Add Switch session to comparison</button>
+          <button id="lsImport" class="primary hide">Add session to comparison</button>
           <button id="lsCopySession" class="hide">Copy session</button>
           <button id="export121" class="hide">Download .txt</button>
           <button id="analyzeAgain">Open report</button>
         </div>
         <p id="lsImportStatus" class="note" role="status"></p>
-        <p class="note">In Switch Pro mode, hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Keep the puck powered with all controllers off for at least 10 seconds. On a computer, wait for save confirmation before unplugging. The session covers the controller that requested shutdown since boot or reset.</p>
+        <p class="note"><span id="sessionScope">In Switch Pro mode,</span> hold <kbd>Steam</kbd> + <kbd>Y</kbd> for 2 seconds to shut down. Keep the puck powered with all controllers off for at least 10 seconds. On a computer, wait for save confirmation before unplugging. The session covers the controller that requested shutdown since boot or reset. If the panel is unavailable, turn the controller back on after saving, then hold all four paddles and press A to return to Steam.</p>
         <details class="more"><summary>How to read the counts</summary>
-          <p class="note">Short hitches last 40–99 ms. Freezes last 100 ms to under 2.5 s. Rates use connected time. Map setup counts E4 commands that establish the channel list. Channel migrations count E4 commands for a move or reversal separately. On Link13, a verified move can establish the map without another setup command. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued Switch reports, including any suspend time. Link4 counts individual D requests, including retries, during play and the first second of a fade. A timeout means no packet completed. CRC failures mean a packet failed its integrity check. Signal readings are smoothed and only available on reception. Long gaps are separate from freeze episodes. Link3 and Link4 measure the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
+          <p class="note">Short hitches last 40–99 ms. Freezes last 100 ms to under 2.5 s. Rates use connected time. Map setup counts E4 commands that establish the channel list. Channel migrations count E4 commands for a move or reversal separately. From Link13 onward, a verified move can establish the map without another setup command. A channel handoff takes priority, then a polling pause of at least 40 ms. Otherwise the panel compares missed replies with replies carrying no new input. Gaps of 2.5 s or more appear separately and include power cycles. Mode percentages include all poll cycles from the first fresh input after boot or reset through shutdown. Each cycle counts once, even with a retry. A includes normal recovery and any periods when B or C could not run. The USB interval measures time between queued controller reports, including suspend time. Steam, Lizard and both Xbox modes send input directly and do not record USB queue timing. Link4 counts individual D requests, including retries, during play and the first second of a fade. A timeout means no packet completed. CRC failures mean a packet failed its integrity check. Signal readings are smoothed and only available on reception. Long gaps are separate from freeze episodes. Link3 and Link4 measure the age of the newest fresh RF sample when a report is queued. It excludes time in the controller, queued button history and console processing. Each input gap lists the channel and smoothed signal before it began, with counts of missed polls and repeated input. These categories describe what the puck observed. They cannot measure delays inside the console.</p>
         </details>
       </div></section>
       <div data-part="Radio"><div class="chips" id="lsPolicy"></div>
@@ -829,7 +831,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
       </div>
       <div class="tblwrap"><table class="mv"><thead><tr><th>Run</th><th>Mode share</th><th>Connected</th><th>Stutters/min</th><th>Freezes/min</th><th>Longest stutter</th><th>Gaps ≥2.5 s</th><th>Recoveries</th><th>USB max</th><th>Moves</th><th>Saved</th><th></th></tr></thead><tbody id="lsRuns"></tbody></table></div>
       <div class="row" style="margin:10px 0 0;gap:8px"><button id="lsCopy">Copy table</button>
-        <span class="note" style="flex:1;margin:0">For Switch tests, add the last saved session above. Live counters cover the current boot or the time since reset. Use the same browser and page for each run. Copy the table to keep a separate record.</span></div>
+        <span class="note" style="flex:1;margin:0">To compare stored runs, select a session above and add it to the table. Live counters cover the current boot or the time since reset. Use the same browser and page for each run. Copy the table to keep a separate record.</span></div>
     </div>
 
     </div><div class="card wide" id="linkCard">
@@ -885,7 +887,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
       </div>
       <div class="row debugonly" style="margin:10px 0 0;border-top:1px solid var(--line2);padding-top:14px"><button id="stabBtn">Test stability</button>
         <span class="v" id="stabStatus" style="flex:0 0 auto;min-width:120px">—</span>
-        <span class="note" style="flex:1">Buzzes the controllers every 10 s and times how long the puck stays up. On a reset it records the uptime and shows it by <em>Last reset</em>; it auto-resumes after the puck reconnects. The count is kept in this tab (a page refresh clears it).</span>
+        <span class="note" style="flex:1">Buzzes the controllers every 10 s and times how long the puck stays up. The test uses the selected polling engine. After a reset the uptime appears beside <em>Last reset</em> and testing resumes on reconnect. The count is kept in this tab (a page refresh clears it).</span>
       </div>
     </div>
 
@@ -1027,7 +1029,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
 
     <details class="more logwrap"><summary>Activity log</summary><div id="log"></div></details>
   </div>
-  <footer class="foot">OpenPuck &nbsp; / &nbsp; Panel 0.16.0 · <a href="https://github.com/cadenabelcannon-ctrl/openpuck" target="_blank" rel="noopener">source</a> · AGPL-3.0</footer>
+  <footer class="foot">OpenPuck &nbsp; / &nbsp; Panel 0.17.0 · <a href="https://github.com/cadenabelcannon-ctrl/openpuck" target="_blank" rel="noopener">source</a> · AGPL-3.0</footer>
 </div>
 
 <!-- blocking modal: covers the whole page while an update is in flight so nothing else can be clicked -->
@@ -1043,7 +1045,7 @@ dialog#utility{width:min(650px,94%);padding:32px;background:var(--card);border:1
 </div>
 
 <script>
-const MODE_NAMES = ["Steam (puck)","Xbox 360","Switch (HORIPAD)","Lizard (always)","Switch Pro + gyro","PS5 DualSense","HID gyro (DS4)","PS5 (game/clean)","DS4 (game/clean)","PS3 (DualShock 3)","Original Xbox","DirectInput (sims)","SInput (SDL native)"];
+const MODE_NAMES = ["Steam (puck)","Xbox 360","Switch (HORIPAD)","Lizard (always)","Switch Pro + gyro","DualSense (PC)","HID gyro (DS4)","DualSense (PC, clean)","DS4 (PC, clean)","PS3 (DualShock 3)","Original Xbox","DirectInput (sims)","SInput (SDL native)"];
 const CHORD_FIELD = [17, 18, 19];          // back4 + B/X/Y
 const CHORD_DPAD_FIELD = [34, 35, 36, 37]; // back4 + D-pad left/up/right/down (firmware protocol >= 18)
 const CHORD_DPAD_DEF = [9, 8, 7, 2];       // firmware defaults: PS3, DS4 game, PS5 game, Switch HORIPAD
@@ -2923,6 +2925,23 @@ function parseStats(f){
   }
   return d;
 }
+// The device advertises all-mode radio support independently of the panel
+// version. The first Link14 build also tags the source of each saved run.
+function sharedRadio(d){return d?.save?.shared===true;}
+function canCapture(d){
+ const mode=d?.save?.mode;
+ return mode===4 || (sharedRadio(d) && Number.isInteger(mode) && mode>=0 && mode<MODE_NAMES.length);
+}
+function usbName(mode){return MODE_NAMES[mode]||"Unknown mode";}
+function runMode(s){return s.usbMode===undefined?4:s.usbMode;}
+function streamsReports(mode){return [2,4,5,6,7,8,9,11,12].includes(mode);}
+function decodeSource(record,trace){
+  if(record<8)return 4;
+  if(trace?.length!==232 || trace[0]!==4 || trace[1]>8)return null;
+  // Link7–13 zeroed this byte. A tagged zero identifies Steam.
+  if(trace[7]===0)return 4;
+  return trace[7]>=0xa0 && trace[7]<=0xac ? trace[7]&15 : null;
+}
 const engineNames=["A · PID fix only","B · Hardware turnaround","C · Timed polling","D · Link3 asynchronous"];
 function engineText(e,independent=false){
   if(independent && (e&3)===3){
@@ -2938,11 +2957,11 @@ function engineText(e,independent=false){
   if((e&64) && (e&4) && !(e&32)) return name+" · awaiting first input reply";
   return name+((e&4)?" · ran":" · has not run");
 }
-function traceText(f,strict=false){
+function traceText(f,strict=false,stream=true){
   if(!f || !((f.length===88 && f[0]===1) || (f.length===104 && f[0]===2) || (f.length===136 && f[0]===3) || (f.length===232 && f[0]===4)) || f[1]>8) return "Session detail unavailable.";
   const ms=n=>n+(n===65535?"+":"")+" ms";
   const count=n=>n===255?"255+":String(n);
-  const lines=[f[6]?"USB report queue · longest interval "+ms(u16(f,2))+" · "+u16(f,4)+" gaps ≥100 ms":"No Switch reports observed."];
+  const lines=[!stream?"USB queue timing unavailable for this mode.":f[6]?"USB report queue · longest interval "+ms(u16(f,2))+" · "+u16(f,4)+" gaps ≥100 ms":"No USB reports observed."];
   if(f[0]>=2){
     const cycles=(f[0]>=3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i)), total=cycles.reduce((a,b)=>a+b,0);
     const shares=cycles.map((n,i)=>{
@@ -2955,7 +2974,7 @@ function traceText(f,strict=false){
   if(f[0]>=3 && (u32(f,104)||u32(f,132))){
     const n=u32(f,116);
     lines.push((f[0]===4?"Link4":"Link3")+" · "+u32(f,108)+" late starts · worst slip "+u32(f,112)+" µs · "+u32(f,132)+" hardware faults");
-    lines.push((n?"Newest RF sample to USB queue · "+u32(f,120)+" µs mean · "+u32(f,124)+" µs max · "+n+" samples":"No Link3 USB samples")+
+    if(stream)lines.push((n?"Newest RF sample to USB queue · "+u32(f,120)+" µs mean · "+u32(f,124)+" µs max · "+n+" samples":"No USB timing samples")+
       " · "+u32(f,128)+" button queue overflows");
   }
   if(f[0]===4 && u32(f,104)){
@@ -3026,7 +3045,7 @@ function showL5(d){
   }
   if(!active)return;
   $("#l5Mode").textContent=d.lock?.active?"Locked · Ch "+d.lock.active:a?l5Name(a.flags):"Waiting for radio data";
-  $("#l5Hint").textContent=!a?"Waiting for a complete status frame.":lastP?.[1]!==4?"Select Switch Pro + gyro to run D.":(a.flags&32)&&!(a.flags&3)?"Scans are off. New trials require recent measurements.":"Cabinet Auto enables all six options. Use one controller at a time.";
+  $("#l5Hint").textContent=!a?"Waiting for a complete status frame.":!sharedRadio(d)&&lastP?.[1]!==4?"Select Switch Pro + gyro to run D.":(a.flags&32)&&!(a.flags&3)?"Scans are off. New trials require recent measurements.":"Cabinet Auto enables all six options. Use one controller at a time.";
   for(const bit of l5Keys){
     const b=$("#l5b"+bit),on=!!(a?.flags&bit);
     b.classList.toggle("active",on); b.setAttribute("aria-checked",String(on));
@@ -3038,7 +3057,7 @@ function showL5(d){
 }
 function rStatus(r){return r.tripped?"Emergency A active · "+l6Fault(r.reason):r.irq+" hardware completions · "+(r.rescue?"Emergency recovery enabled":"D only");}
 function l6Fault(v){return ["none","launch failed","turnaround failed","incomplete radio transaction","radio resources unavailable","last boot searched without input","last boot needed emergency recovery","reset during D"][v]||"unknown";}
-function parseL6(f){
+function parseL6(f,stream=true){
  if(f?.length!==240||f[0]!==1)return null;
  let p=1,header=false,lines=[],gaps=[],fault=0,lock=null,board="",evidence=null;
  while(p+2<=f.length&&f[p]){
@@ -3054,7 +3073,7 @@ function parseL6(f){
      lines.push("Link6 · "+(flags&2?"Emergency A activated · "+l6Fault(fault):flags&1?"Emergency A enabled, unused":"Emergency A off"),
        "Radio completions · "+u32(f,b+10)+" IRQ · "+u32(f,b+14)+" watchdog checks · "+u32(f,b+18)+" beacons · "+u32(f,b+22)+" scans",
        "Extended retries "+u32(f,b+26)+" · Housekeeping deferrals "+u32(f,b+30),
-       "Latest RF sample to USB queue (ms) · median "+q(34)+" · p99 "+q(36)+" · p99.9 "+q(38),
+       ...(stream?["Latest RF sample to USB queue (ms) · median "+q(34)+" · p99 "+q(36)+" · p99.9 "+q(38)]:[]),
        "D input gaps · "+u32(f,b+2)+" freezes (100–2499 ms) · "+u32(f,b+6)+" longer gaps");
    }else if(tag===4||tag===5){
      if(tag===5?len!==46:len!==18&&len!==22)return null;
@@ -3124,7 +3143,7 @@ function parseL6(f){
      if(len!==22||gaps.length>=8)return null;
      const v=i=>u16(f,b+i)===65535?"—":u16(f,b+i);
      gaps.push("At "+(u32(f,b)/1000).toFixed(2)+" s · Ch "+f[b+20]+" · "+v(10)+" ms · "+v(16)+" attempts"+(f[b+21]&1?" · retry":"")+(f[b+21]&2?" · handoff":"")+
-       "\nFirst timeout "+v(4)+" · corrupt "+v(6)+" · valid "+v(8)+" · fresh "+v(10)+" · USB "+v(12)+" · stable "+v(14)+" · max launch spacing "+(u16(f,b+18)===65535?"≥65.535":(u16(f,b+18)/1000).toFixed(3)));
+       "\nFirst timeout "+v(4)+" · corrupt "+v(6)+" · valid "+v(8)+" · fresh "+v(10)+(stream?" · USB "+v(12):"")+" · stable "+v(14)+" · max launch spacing "+(u16(f,b+18)===65535?"≥65.535":(u16(f,b+18)/1000).toFixed(3)));
    }
  }
  if(!header)return null;
@@ -3154,12 +3173,15 @@ async function readLinkStats(archived=null){
   const d=parseStats(frame);
   if(d?.saved?.engine!=null){
     const f=await request(0x2b,0xb6,88);
-    d.saved.trace=traceText(f,d.saved.independent && (d.saved.engine&3)===3);
+    const usbMode=decodeSource(d.saved.record,f), stream=streamsReports(usbMode);
+    // Preserve the object key used for existing Switch comparisons.
+    if(usbMode!==4)d.saved.usbMode=usbMode;
+    d.saved.trace=traceText(f,d.saved.independent && (d.saved.engine&3)===3,stream);
     if(((f?.length===104 && f[0]===2) || (f?.length===136 && f[0]===3) || (f?.length===232 && f[0]===4)) && f[1]<=8){
       d.saved.cycles=(f[0]>=3?[88,92,96,104]:[88,92,96]).map(i=>u32(f,i));
       if(f[0]===4 && u32(f,104)) d.saved.radio={episodes:u32(f,156),mean:u32(f,164),recovered:u32(f,152),retries:u32(f,148)};
       d.saved.recoveries=u32(f,100);
-      d.saved.usbMax=f[6]?u16(f,2):null;
+      d.saved.usbMax=stream && f[6]?u16(f,2):null;
     }
   }
   if(d?.flags&128){
@@ -3173,7 +3195,7 @@ async function readLinkStats(archived=null){
   }
   if(d?.saved?.record===8){
     if(d.l6){
-      d.saved.l6=parseL6(await request(0x2d,0xb8,240));
+      d.saved.l6=parseL6(await request(0x2d,0xb8,240),streamsReports(runMode(d.saved)));
     }
     if(d.saved.l6?.board && d.saved.trace){
       d.saved.trace=d.saved.trace.replace("Link5 · ","Radio preset · ").replace("Link6 · ","Poll timing · ");
@@ -3185,7 +3207,7 @@ async function readLinkStats(archived=null){
     try{
       const r=await archivePacket(6,0);
       if(r[0]===1){
-        d.save={state:r[1],mode:r[2],volume:r[25],recovered:r[26]===1};
+        d.save={state:r[1],mode:r[2],volume:r[25],recovered:r[26]===1,shared:r[32]===1};
         if(r[27]===1)d.lock={active:r[28],next:r[29]};
         if(r[30]===1 && r[31]<=2)d.crcMode=r[31];
         // A shutdown can commit between the first counter read and the
@@ -3213,12 +3235,19 @@ function saveDescription(d){
    "Save failed. Copy the current run before unplugging.",
    "Saved and verified this boot.",
    "Latest saved and verified. Older history could not be updated."];
- const text=r.mode===4?(messages[r.state]||"Unknown save status."):"Shutdown saves require Switch Pro + gyro.";
+ const text=canCapture(d)?(messages[r.state]||"Unknown save status."):"Shutdown saves require Switch Pro + gyro.";
  return (r.recovered?"A stranded record was found. Choose Recovered snapshot and copy it before unplugging. ":r.volume===1?"Recovered a damaged session directory. ":"")+text;
 }
 function showLinkDetails(d,s){
   $("#lsDetail").classList.toggle("hide",!d.extended);
   if(!d.extended) return;
+  const shared=sharedRadio(d), usb=d.save?.mode??lastP?.[1];
+  $("#radioScope").textContent=d.saveUnreadable?"Could not read mode support. Reconnect to check.":shared?
+    usbName(usb)+" · All USB modes share polling, channel settings and recovery. Button mappings and rumble still depend on the mode.":
+    "These radio settings apply to Switch Pro + gyro only.";
+  $("#sessionScope").textContent=d.saveUnreadable?"To request a save,":shared?"In any USB mode,":"In Switch Pro mode,";
+  $("#pollScope").textContent=shared?"Controller polling":"Switch Pro polling";
+  $("#lockScope").textContent=shared?"in every USB mode":"in Switch Pro + gyro mode";
   $("#lsGaps").textContent=gapText(s.totSt,s.gaps);
   const button=$("#lsAdaptive"), enabled=!!(d.flags&16);
   button.classList.toggle("active",enabled);
@@ -3241,8 +3270,8 @@ function showLinkDetails(d,s){
     if(!sel.disabled) sel.value=String(d.engine&3);
     const bonds=d.slots.filter(s=>s.bonded).length;
     const checks=[
-      [lastP?.[1]===4,"Switch Pro + gyro","Select Switch Pro + gyro"],
-      [lastP?.[22]===1,"Remember last mode on","Turn on Remember last mode"],
+      [shared || usb===4,usbName(usb),"Select Switch Pro + gyro"],
+      [shared || lastP?.[22]===1,lastP?.[22]===1?"Remember last mode on":"Starts in Steam mode","Turn on Remember last mode"],
       [bonds>0 && (strict || mode===0 || bonds===1),bonds+" pairing"+(bonds===1?"":"s")+(strict?" · D supported":""),bonds?"Multiple pairings · A only":"Pair a controller"],
       [(d.flags&128)&&strict||!enabled,enabled?"Measured moves on":"Hitch moves off","Hitch moves on"]
     ];
@@ -3264,7 +3293,7 @@ function showLinkDetails(d,s){
  $("#lsLink3").textContent="D · Multi-controller scheduler";
  $("#l4Title").textContent="D · Deadline scheduling";
  $("#lsRecoveryNote").textContent="Each active controller gets a turn. A slow reply can defer a peer to the next frame.";
- $("#l5Hint").textContent=d.lock?.active?"Channel locked. The startup sweep and channel changes are paused.":"Use Normal for everyday play. The startup scan stops when a controller connects.";
+ $("#l5Hint").textContent=!shared && usb!==4?"Select Switch Pro + gyro to run D.":d.lock?.active?"Channel locked. The startup sweep and channel changes are paused.":"Use Normal for everyday play. The startup scan stops when a controller connects.";
  $("#l6State").textContent=rStatus(d.l6);
  }
    $("#recovered7").hidden=$("#recovered7").disabled=!d.save?.recovered;
@@ -3273,7 +3302,7 @@ function showLinkDetails(d,s){
   save.style.color=d.save?.volume===2 || d.saveUnreadable || [1,2,3,5].includes(d.save?.state)?"var(--warn)":
    d.save?.state===4?"var(--acc)":"";
   $("#copyLiveRun").disabled=!s.totConn;
-  $("#liveRunHint").textContent=d.save?.mode===4?"Selected controller since boot or reset, including freeze details.":"Live counters only. Full details require Switch Pro + gyro and firmware 0.10.2 or later.";
+  $("#liveRunHint").textContent=d.saveUnreadable?"Live counters only. Reconnect to check detailed reporting.":canCapture(d)?"Selected controller since boot or reset, including freeze details.":"Live counters only. Full details require Switch Pro + gyro and firmware 0.10.2 or later.";
   const saved=d.saved;
   const actual=$("#lsActual"), counts=saved?.cycles, total=counts?.reduce((a,b)=>a+b,0)||0;
   actual.classList.toggle("hide",!total);
@@ -3305,7 +3334,7 @@ function showLinkDetails(d,s){
   }
   $("#lsTrace").textContent=saved?.trace||"";
   $("#lsSavedInfo").textContent=saved?
-    [saved.l6?.fault?"D · emergency A active":engineText(saved.engine,saved.independent), "Controller "+(saved.slot+1), Math.floor(saved.seconds/60)+" min "+saved.seconds%60+" s connected", "ended on Ch "+saved.ch,
+    ["USB mode · "+usbName(runMode(saved)),saved.l6?.fault?"D · emergency A active":engineText(saved.engine,saved.independent), "Controller "+(saved.slot+1), Math.floor(saved.seconds/60)+" min "+saved.seconds%60+" s connected", "ended on Ch "+saved.ch,
       "hitch moves "+(saved.adaptive?"on":"off"), "Stutters "+saved.st, "Freezes "+saved.fz,
       saved.worst?"Longest stutter "+saved.worst+" ms":""].filter(Boolean).join(" · "):
     "No session saved yet.";
@@ -3316,7 +3345,7 @@ function showLinkDetails(d,s){
 }
 function liveText(d,k,run,build){
  const s=d.slots[k];
- const lines=["Current run · "+build+" · Controller "+(k+1)+" · "+(run?.seconds??s.totConn)+" s connected · Ch "+(run?.ch??d.ch),
+ const lines=["Current run · "+build+" · USB mode · "+usbName(run?runMode(run):d.save?.mode??lastP?.[1])+" · Controller "+(k+1)+" · "+(run?.seconds??s.totConn)+" s connected · Ch "+(run?.ch??d.ch),
    "Stutters "+(run?.st??s.totSt)+" · Freezes "+(run?.fz??s.totFz)+" · Longest gap "+(run?.worst??s.totWorst)+" ms"];
  if(run?.gaps||s.gaps)lines.push(gapText(run?.st??s.totSt,run?.gaps??s.gaps));
  lines.push(saveDescription(d),run?.trace||"Live counters only. No detailed timeline retrieved.");
@@ -3328,11 +3357,12 @@ $("#copyLiveRun").onclick=async()=>{
  b.disabled=true;
  box.classList.add("hide");
  try{
-  const run=d.save?.mode===4?await xchg(async()=>{
+  const run=canCapture(d)?await xchg(async()=>{
     const raw=new Uint8Array(624);
     for(let i=0;i<3;i++)raw.set(await archivePacket(7+k,i),208*i);
     if(raw[0]!==8 || raw[1]!==k)return null;
-    return (await readLinkStats(raw))?.saved;
+    const snapshot=(await readLinkStats(raw))?.saved;
+    return snapshot && runMode(snapshot)===d.save.mode?snapshot:null;
   }):null;
   const text=liveText(d,k,run,$("#stBuild").textContent);
   try{
@@ -3465,24 +3495,24 @@ function showChannel(d){
  if(d?.crcMode==null)delete choice.dataset.saved;
  else{
    if(choice.dataset.saved!==String(d.crcMode))choice.value=choice.dataset.saved=String(d.crcMode);
-   const blocked=d.save.mode!==4?"Select Switch Pro + gyro.":d.save.volume===2?"Storage is read-only.":
+   const blocked=!canCapture(d)?"Select Switch Pro + gyro.":d.save.volume===2?"Storage is read-only.":
     [1,2].includes(d.save.state)?"Waiting for storage.":d.slots.some(x=>x.up)?"Turn controllers off to change.":"";
    $("#crcStatus").textContent="Saved · "+["Off","On","Compare"][d.crcMode]+"   "+blocked+(lock?.active?" Channel lock prevents rotation.":"");
    save.disabled=!!blocked || l5Writing || Number(choice.value)===d.crcMode;
-   choice.disabled=l5Writing || d.save.mode!==4 || d.save.volume===2;
+   choice.disabled=l5Writing || !canCapture(d) || d.save.volume===2;
  }
  box.classList.toggle("hide",!lock);
  if(!lock){delete sel.dataset.saved;return;}
  if(sel.dataset.saved!==String(lock.next))sel.value=sel.dataset.saved=String(lock.next);
  const label=ch=>ch?"Ch "+ch:"Auto";
  const pending=lock.active!==lock.next;
- const blocked=d.save.mode!==4?"Select Switch Pro + gyro first.":d.save.volume===2?"Storage is read-only.":
+ const blocked=!canCapture(d)?"Select Switch Pro + gyro first.":d.save.volume===2?"Storage is read-only.":
    [1,2].includes(d.save.state)?"Wait for the session to save.":d.slots.some(x=>x.up)?"Turn controllers off before saving.":"";
  info.textContent="Active · "+label(lock.active)+"  /  Next boot · "+label(lock.next)+
-   (pending && d.save.mode===4?" · Replug to apply.":"")+(blocked?" "+blocked:"");
+   (pending && canCapture(d)?" · Replug to apply.":"")+(blocked?" "+blocked:"");
  info.style.color=pending?"var(--warn)":"";
  btn.disabled=!!blocked || l5Writing || Number(sel.value)===lock.next;
- sel.disabled=l5Writing || d.save.mode!==4 || d.save.volume===2;
+ sel.disabled=l5Writing || !canCapture(d) || d.save.volume===2;
 }
 $("#crcChoice").onchange=()=>showChannel(lsData);
 $("#crcSave").onclick=async()=>{
@@ -3597,8 +3627,14 @@ function applyStats(d){
   updateGlance();
 }
 async function resetStats(){
+  // The reset reply is a bare header. Keep the last complete archive and
+  // its USB-mode tag visible until the regular poll refreshes them.
   const f=await xchg(async()=>{ await send([0x2A]); return parseStats(await readFrame(0xB5,110)); });
-  if(f){ lsHist=[]; lsPrev=null; applyStats(f); toast("Counters reset"); } else toast("Reset failed — try again",true);
+  if(f){
+    lsHist=[];lsPrev=null;
+    applyStats({...lsData,...f,saved:latest7});
+    toast("Counters reset");
+  }else toast("Reset failed — try again",true);
 }
 
 // ---- saved runs (this browser only) ----
@@ -3617,7 +3653,7 @@ function updateSwitchImport(s){
   }
   const duplicate=loadRuns().some(r=>r.key===JSON.stringify(s));
   button.disabled=duplicate || !s.seconds;
-  info.textContent=duplicate?"A matching session is already in Compare runs. If you just played again, check that the new shutdown saved.":!s.seconds?"No connected time recorded.":"The comparison uses the saved Switch data, including the mode recorded at shutdown.";
+  info.textContent=duplicate?"A matching session is already in Compare runs. If you just played again, check that the new shutdown saved.":!s.seconds?"No connected time recorded.":"The comparison uses the USB mode and radio settings recorded at shutdown.";
 }
 $("#lsImport").onclick=()=>{
   const s=lsData?.saved;
@@ -3627,7 +3663,7 @@ $("#lsImport").onclick=()=>{
   if(runs.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
   const mode=s.engine&3, total=s.cycles.reduce((sum,n)=>sum+n,0);
   const lock=s.l6?.lock;
-  const label=(s.l6?.board?s.l6.board+" · ":"")+"Switch "+("ABCD"[mode]||"?")+
+  const label=(s.l6?.board?s.l6.board+" · ":"")+usbName(runMode(s))+" · "+("ABCD"[mode]||"?")+
     (lock?.channel?(lock.verified?" · locked Ch ":" · unverified Ch ")+lock.channel:" · end Ch "+s.ch)+
     (s.engine&8?(s.independent && mode===3?" · D fault":" · fallback"):s.engine&16?" · recovering":"")+(s.adaptive?" · hitch moves on":"");
   const pct=total?100*s.cycles[mode]/total:0;
@@ -3635,7 +3671,7 @@ $("#lsImport").onclick=()=>{
   runs.unshift({key,label,t:Date.now(),conn:s.seconds,st:s.st,fz:s.fz,worst:s.worst,
     long:s.gaps.long,share:total?("ABCD"[mode]+" "+share+"%"):"—",
     recoveries:s.recoveries,usbMax:s.usbMax,details:$("#lsSession").innerText.trim()});
-  if(storeRuns(runs)){ renderRuns(); toast("Switch session added to Compare runs"); }
+  if(storeRuns(runs)){ renderRuns(); toast("Session added to Compare runs"); }
 };
 const runColumns=["Run","Mode share","Connected","Stutters/min","Freezes/min","Longest stutter","Gaps ≥2.5 s","Recoveries","USB max","Moves","Saved"];
 function runRow(r){
@@ -3661,7 +3697,7 @@ $("#lsSave").onclick=()=>{
   const label=($("#lsLabel").value.trim()) || ("Run "+(loadRuns().length+1));
   const r=loadRuns();
   if(r.length>=30){ toast("Comparison full. Copy the table before deleting an older run.",true); return; }
-  r.unshift({label, t:Date.now(), long:s.gaps?.long, conn:s.totConn, st:s.totSt, fz:s.totFz, worst:s.totWorst, moves:lsData.moves.length,
+  r.unshift({label:label+" · "+usbName(lsData.save?.mode??lastP?.[1]), t:Date.now(), long:s.gaps?.long, conn:s.totConn, st:s.totSt, fz:s.totFz, worst:s.totWorst, moves:lsData.moves.length,
     build:($("#stBuild")?$("#stBuild").textContent:"")});
   if(storeRuns(r)){ renderRuns(); toast("Live counters saved"); }
 };
@@ -4486,8 +4522,8 @@ for(const sel of document.querySelectorAll("select.chordD")){
 }
 for(const b of document.querySelectorAll(".modebtn")){
   b.onclick=()=>{ const m=+b.dataset.mode;
-    const clean=(m===7||m===8||m===9);
-    const msg="Switch to "+MODE_NAMES[m]+"? The copycat will reboot."+(clean?"\n\nNOTE: the game/clean PlayStation modes (and PS3) drop WebUSB + host-wake, so THIS PANEL WILL DISCONNECT and can't reach the device while it's in this mode. To get back, chord on the controller: hold all four back paddles (L4+R4+L5+R5) + A to return to Steam mode. The back4+D-pad chords are how you get back INTO these modes without the panel — check their assignments in the chords card first.":"");
+    const clean=(m===1||m===7||m===8||m===9);
+    const msg="Switch to "+MODE_NAMES[m]+"? The puck will reboot."+(clean?"\n\nThis mode disconnects the panel. Hold all four back paddles and press A to return to Steam mode, then reconnect.":"");
     if(confirm(msg)){ send([0x03, m]); log("mode switch requested — device will reboot"); } };
 }
 
@@ -4780,6 +4816,8 @@ function reportView(box,text){
    return;
  }
  const {seconds,st,fz,worst,hitches,shortRate,freezeRate,backups,home}=r;
+ const mode=text.match(/USB mode · ([^·\r\n]{1,64})/);
+ if(mode && box.id==="analysisResult")put(box,"p","USB mode · "+mode[1].trim(),"note");
  const tiles=put(box,"div",null,"runTiles recoveryTiles");
  for(const [name,val] of [["Connected",Math.floor(seconds/60)+"m "+seconds%60+"s"],["Short hitches / min",shortRate],["Freezes / min",freezeRate],["Longest stutter",Number.isFinite(worst)?worst+" ms":"—"]]){
    const col=put(tiles,"section");put(col,"small",name);put(col,"strong",val);

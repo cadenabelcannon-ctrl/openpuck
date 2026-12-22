@@ -1,4 +1,4 @@
-// Switch Pro poll timing. All deadlines are in the same 1 MHz timer domain.
+// Shared radio timing. All deadlines are in the same 1 MHz timer domain.
 #pragma once
 #include <stdint.h>
 
@@ -6,7 +6,7 @@ enum PollMode : uint8_t { POLL_CONTROL = 0, POLL_ASYNC = 3 };
 
 inline PollMode pollMode(uint8_t value)
 {
-	// Switch Pro defaults to D on erased storage (0xff). Retired B/C
+	// Every mode defaults to D on erased storage (0xff). Retired B/C
 	// preferences migrate to D. Preserve explicit A and reject other values.
 	return (value == 255 || (value >= 1 && value <= POLL_ASYNC)) ?
 		       POLL_ASYNC :

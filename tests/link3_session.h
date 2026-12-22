@@ -1,6 +1,10 @@
 // The production dispatch and completion functions run on the register
 // model. Stub unrelated UI, telemetry, decoder and legacy radio entry points.
 static const int NSLOT = 4, MODE_SW_PRO = 4, RF_CH_IDLE = 0;
+static bool modeValid(uint8_t m)
+{
+	return m <= 12;
+}
 static const int RADIO_MODE_MODE_Ble_2Mbit = 4, RELAY_FRAME_SIZE = 48;
 static int g_usbMode = MODE_SW_PRO, g_curSlot = -1;
 static bool g_slotPoweredOff[4], g_e7announce, g_pollGet, g_rfHost = true;
@@ -48,7 +52,7 @@ static void link3Fault(int)
 static void link3Launch(int, uint32_t)
 {
 }
-static void switchProCapture(int, uint32_t)
+static void streamCapture(int, uint32_t)
 {
 	++captures;
 }
@@ -90,14 +94,18 @@ static uint8_t rfConnTx(int, int, uint8_t *, int, int = 0)
 // The actual F1 parser is tested separately.
 static bool modelFreshness;
 static uint8_t modelSequence[NSLOT];
-static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok)
+static uint8_t rfDecodeReply(int k, int, int, bool got, bool ok,
+			     const uint32_t *receivedUs)
 {
 	if (!got || !ok || !rfrx[0])
 		return 0;
 	g_connReplyMs[k] = ms;
 	++g_stF1[k];
-	if (!modelFreshness || rfrx[3] != modelSequence[k])
+	if (!modelFreshness || rfrx[3] != modelSequence[k]) {
 		++g_rfHopInputReportSeq[k];
+		assert(receivedUs);
+		streamCapture(k, *receivedUs);
+	}
 	modelSequence[k] = rfrx[3];
 	return 46;
 }
@@ -121,7 +129,7 @@ static void observeRadio(uint8_t, uint8_t, bool, bool, uint32_t)
 #include "dispatch.inc"
 #undef firmwareMicros
 
-static void testSwitchSession(bool timing)
+static void testModeSession(bool timing)
 {
 	pollEngineReset();
 	policy.flags = timing ? spectrum::Timing : 0;

@@ -267,17 +267,8 @@ void loadCfg()
 		// Anything shorter, or a stale magic, is a real layout change -> discard and use defaults.
 		if (got >= (int)CFG_LEN_MIN && c.magic == CFG_MAGIC) {
 			const int extOff = (int)offsetof(struct Cfg, ext);
-			if (got == sizeof c && c.settings.schema == 1 &&
-			    c.settings.length == sizeof settings &&
-			    c.settings.checksum ==
-				    radioCrc(&c.settings,
-					     offsetof(RadioSettings, checksum)))
-				settings = c.settings;
-			else
-				for (int i = 0;
-				     i <= CFG_EXT_RESCUE && i + extOff < got;
-				     i++)
-					cfgExtWrite(i, c.ext[i]);
+			loadRadioSettings(c.settings, got == sizeof c, c.ext,
+					  got - extOff);
 			g_mDiv = c.mDiv ? c.mDiv : 64;
 			g_mFric = c.mFric;
 			for (int i = 0; i < ET_COUNT; i++)

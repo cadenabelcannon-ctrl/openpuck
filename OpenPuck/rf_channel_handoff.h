@@ -391,7 +391,7 @@ static void finishTransferPhase(bool ok)
 }
 static bool transferChannel(TransferPhase op, bool continuing)
 {
-	if (!strictSwitchPolling())
+	if (!scheduledPolling())
 		return false;
 	if (!continuing)
 		remainingTransfers = g_rfChGroupParticipants;
@@ -467,7 +467,7 @@ static void rfChannelGroupHandoffTask(unsigned long now)
 		    !g_rfChHandoffManualImmediate &&
 		    (now - g_rfChHandoffStartedMs >= 1000u ||
 		     (cfgExtRead(CFG_EXT_HITCH_MOVES) != 1 &&
-		      !strictSwitchPolling()))) {
+		      !scheduledPolling()))) {
 			rfChannelGroupAbort();
 			return;
 		}
@@ -643,7 +643,7 @@ static void rfChannelHandoffTask()
 // The per-slot session ADDRESS is what isolates the controllers from each other; the channel is global.
 void rfHopTo(uint8_t newCh)
 {
-	if (strictSwitchPolling() && newCh == 80)
+	if (scheduledPolling() && newCh == 80)
 		return;
 	if (newCh == g_sessCh || g_rfChHandoffState != RF_CH_IDLE)
 		return;

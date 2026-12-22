@@ -22,9 +22,9 @@ static PollSlots leaders;
 static uint8_t primary;
 static bool seeded;
 
-static bool strictSwitchPolling()
+static bool scheduledPolling()
 {
-	return !transport::scheduler().tripped && g_usbMode == MODE_SW_PRO &&
+	return !transport::scheduler().tripped && modeValid(g_usbMode) &&
 	       pollMode(cfgExtRead(CFG_EXT_ENGINE)) == POLL_ASYNC;
 }
 
@@ -237,10 +237,8 @@ void rfAsyncService()
 		// An ACK payload can also carry input. Keep button edges without
 		// counting a setup reply as a second E3 poll.
 		if (match && rfrx[0]) {
-			const uint32_t prior = g_rfHopInputReportSeq[k];
-			rfDecodeReply(k, c.channel, 0xe4, true, true);
-			if (g_rfHopInputReportSeq[k] != prior)
-				switchProCapture(k, r.receivedUs);
+			rfDecodeReply(k, c.channel, 0xe4, true, true,
+				      &r.receivedUs);
 		}
 		if (r.fault)
 			link3Fault(k);
@@ -267,7 +265,8 @@ void rfAsyncService()
 	const uint32_t before = g_stF1[k];
 	const uint8_t got = rfDecodeReply(k, attemptChannel(c), c.opcode,
 					  r.reply != POLL_MISS,
-					  r.reply == POLL_RECEIVED);
+					  r.reply == POLL_RECEIVED,
+					  &r.receivedUs);
 	const bool updated = g_rfHopInputReportSeq[k] != seq;
 	const bool empty = c.emptyAck(r.reply == POLL_RECEIVED, rfrx[0],
 				      rfrx[1],
@@ -338,8 +337,6 @@ void rfAsyncService()
 	if (!empty && !relay && !alternate && !c.reconciling)
 		observeRadio(k, c.channel, updated,
 			     c.stage == ExchangeStage::Retry, millis());
-	if (updated)
-		switchProCapture(k, r.receivedUs);
 	if (!alternate && !c.reconciling && c.opcode == 0xe3)
 		rfLinkQualityNotePoll(k, got != 0 || empty);
 	if (relay) {
@@ -461,13 +458,13 @@ static void rfConnStep()
 			++bonds;
 		}
 	if (firstUsed < 0) {
-		pollEngineSelect(false, g_usbMode == MODE_SW_PRO);
+		pollEngineSelect(false, modeValid(g_usbMode));
 		g_curSlot = -1;
 		return;
 	}
 
 	uint8_t ch = g_sessCh;
-	const bool strict = strictSwitchPolling();
+	const bool strict = scheduledPolling();
 	// Optional legacy announcement. D negotiates separately before E4.
 	if (g_connSt == 0) {
 		for (int k = 0; k < NSLOT; ++k) {
@@ -501,9 +498,8 @@ static void rfConnStep()
 				g_mode == RADIO_MODE_MODE_Ble_2Mbit &&
 				g_pcnf0 == 0x00030008UL &&
 				g_pcnf1 == 0x01040060UL && g_crccnf == 2;
-	const bool pro = g_usbMode == MODE_SW_PRO;
 	const PollMode engine =
-		pollEngineSelect(pro && compatible && strict, pro);
+		pollEngineSelect(compatible && strict, modeValid(g_usbMode));
 	if (!pollEngineDue(nowUs - g_lastPollUs))
 		return;
 	{

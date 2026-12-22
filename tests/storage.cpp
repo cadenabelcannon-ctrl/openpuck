@@ -136,6 +136,88 @@ bool saveCfg()
 #include "session_volume.h"
 #include "littlefs_replay.h"
 #else
+static void modeCoverage()
+{
+	static_assert(LS_RECORD_LEN == 602, "preserve v8 archive layout");
+	const unsigned tag = LS_SNAPSHOT_LEN + 7;
+	uint8_t buf[LS_RECORD_LEN] = {};
+	// A pre-Link14 Switch run has no tag. Rotating it must not stamp it
+	// with the mode of the next controller session.
+	g_lastSession[0] = 8;
+	g_lastSession[tag] = 0;
+	auto &sched = transport::scheduler();
+	for (unsigned mode = 0; mode <= MODE_MAX; ++mode) {
+		g_usbMode = mode;
+		uint8_t ext[10] = { 52, 1, 1, 0, POLL_CONTROL, 31, 0 };
+		RadioSettings saved = {};
+		saved.schema = 1;
+		saved.length = sizeof saved;
+		saved.engine = POLL_ASYNC;
+		saved.rescue = 1;
+		saved.lockChannel = 74;
+		saved.reserved[0] = 0xc2;
+		saved.checksum =
+			radioCrc(&saved, offsetof(RadioSettings, checksum));
+		loadRadioSettings(saved, false, ext, -1);
+		assert(pollMode(settings.engine) == POLL_ASYNC &&
+		       cfgExtRead(CFG_EXT_ENGINE) == 255);
+		loadRadioSettings(saved, false, ext, sizeof ext);
+		assert(settings.engine == POLL_CONTROL && settings.rescue == 0);
+		assert(!configuredChannelLock() && crcPolicy() == 1);
+		auto bad = saved;
+		bad.checksum ^= 1;
+		loadRadioSettings(bad, true, ext, sizeof ext);
+		assert(settings.engine == POLL_CONTROL && settings.rescue == 0);
+		loadRadioSettings(saved, true, ext, sizeof ext);
+		assert(!memcmp(&settings, &saved, sizeof saved));
+		assert(configuredChannelLock() == 74 && crcPolicy() == 2);
+		online = true;
+		assert(!setCrcPolicy(1) && !setChannelLock(0));
+		online = false;
+		assert(setCrcPolicy(1) && setChannelLock(0));
+		// Three hardware faults trigger a single rescue boot. D-only
+		// and explicit A do not arm recovery.
+		sched.rescue = true;
+		sched.reset();
+		radioBoot();
+		radioStartSafety();
+		assert(!sched.tripped);
+		for (unsigned i = 0; i < 3; ++i)
+			sched.fault(4);
+		bootSafetyTask(false);
+		assert(armedForBoot);
+		sched.reset();
+		radioBoot();
+		radioStartSafety();
+		assert(sched.tripped && sched.reason == 6);
+		sched.reset();
+		radioBoot();
+		radioStartSafety();
+		assert(!sched.tripped);
+		sched.rescue = false;
+		current.polls = 2500;
+		bootSafetyTask(false);
+		assert(!armedForBoot);
+		sched.rescue = true;
+		settings.engine = POLL_CONTROL;
+		bootSafetyTask(false);
+		assert(!armedForBoot);
+		settings.engine = POLL_ASYNC;
+
+		assert(captureSession(buf, 2, 74) && buf[1] == 2 &&
+		       buf[tag] == (0xa0 | mode));
+		assert(!captureSession(buf, NSLOT, 74));
+		queueSwitchSummary(2, 74);
+		assert(!setCrcPolicy(2) && !setChannelLock(74));
+		now += 1100;
+		saveSwitchSummary();
+		g_usbMode = MODE_STEAM;
+		assert(readSession(0, buf) && buf[tag] == (0xa0 | mode));
+		assert(readSession(1, buf));
+		assert(buf[tag] == (mode ? 0xa0 + mode - 1 : 0));
+	}
+	puts("All USB modes passed settings migration, rescue and session tags");
+}
 int main()
 {
 	static_assert(sizeof(RadioSettings) == 20, "settings layout");
@@ -160,8 +242,10 @@ int main()
 	writable = false;
 	assert(!setChannelLock(80) && configuredChannelLock() == 74);
 	writable = true;
-	g_usbMode = 0;
-	assert(!setChannelLock(80));
+	g_usbMode = 255;
+	assert(!setChannelLock(80) && !setCrcPolicy(2));
+	queueSwitchSummary(0, 52);
+	assert(!sessionPending);
 	g_usbMode = MODE_SW_PRO;
 	g_channelLock = 74;
 	assert(setChannelLock(80) && configuredChannelLock() == 80);
@@ -313,6 +397,7 @@ int main()
 	wrongData = false;
 	assert(captureSession(buf, 0, 70) && buf[2] == 70 &&
 	       g_lastSession[2] == 42);
+	modeCoverage();
 	puts("Five sessions, boot rescue, panel exclusion, reset retention and interrupted clone passed");
 }
 #endif

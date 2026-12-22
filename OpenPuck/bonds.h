@@ -30,6 +30,9 @@ extern Slot g_slot[NSLOT];
 // B4/0x79/0x7B against its own entry here, so the four interfaces present four independent controllers
 // (each marked connected on its own).
 extern unsigned long g_connReplyMs[NSLOT];
+// Select the controller supplying controls separately from its RF
+// presence. A matching empty ACK may keep an interface enumerated.
+bool hasRecentControls(int slot, uint32_t now, uint32_t window);
 extern volatile bool g_dirty; // bonds changed -> flush to flash from loop()
 extern bool g_pairing;
 

@@ -19,8 +19,8 @@ static void scoredProgress(uint32_t now, bool ack = false)
 		else if (before == adaptive::Move::Reverse)
 			++log.restored;
 	}
-	if (!g_rfChGroupActive || !strictSwitchPolling() ||
-	    !pollAsyncSelected() || !g_connOn || g_slotPoweredOff[m.slot]) {
+	if (!g_rfChGroupActive || !scheduledPolling() || !pollAsyncSelected() ||
+	    !g_connOn || g_slotPoweredOff[m.slot]) {
 		++log.aborted;
 		action = adaptive::Move::Restore;
 	}
@@ -43,8 +43,7 @@ static void scoredProgress(uint32_t now, bool ack = false)
 	// Continue checking both candidate primaries in ordinary poll slots.
 	if (before == adaptive::Move::Reverse &&
 	    action == adaptive::Move::Restore && g_connOn &&
-	    !g_slotPoweredOff[m.slot] && !g_channelLock &&
-	    strictSwitchPolling()) {
+	    !g_slotPoweredOff[m.slot] && !g_channelLock && scheduledPolling()) {
 		e.hunt.begin(m.slot, m.from, m.to);
 		++log.hunts;
 	}
@@ -77,7 +76,7 @@ static bool scoredStart(uint32_t now)
 			return true;
 		const uint8_t others = rfChannelLiveMask(now) & ~(1u << h.slot);
 		if (others || g_channelLock || g_rfChGroupActive ||
-		    !strictSwitchPolling() || !g_connOn ||
+		    !scheduledPolling() || !g_connOn ||
 		    g_slotPoweredOff[h.slot] || g_sessCh != h.oldCh ||
 		    rfJournalBuilderActive() || g_ambientSurveyManual) {
 			h.cancel();
@@ -105,7 +104,7 @@ static bool scoredStart(uint32_t now)
 		return false;
 	}
 	if (g_channelLock || !g_qos || !(policy.flags & spectrum::Moves) ||
-	    !g_connOn || !strictSwitchPolling() || !pollAsyncSelected() ||
+	    !g_connOn || !scheduledPolling() || !pollAsyncSelected() ||
 	    g_rfChGroupActive || g_rfChHandoffState != RF_CH_IDLE ||
 	    g_channelPolicyPending || policy.trial ||
 	    rfJournalBuilderActive() || g_ambientSurveyRunning ||
