@@ -56,14 +56,17 @@ void hapticSendShutdown(uint8_t slot)
 	// broadcast default (0xFF) remains for the triggers that logically mean "all off": host suspend and
 	// the panel/test power-off button.
 	faultDiagTrace(FR_OFF, slot);
-	for (uint8_t i = 0; i < HAPTIC_SHUTDOWN_SHOTS; i++)
-		relayEnqueue(IBEX_CMD_TURN_OFF_CONTROLLER, OFF, sizeof OFF,
-			     false, slot);
-	// Tell the puck presentation layer to show this slot (or all, for 0xFF broadcast) cleanly DISCONNECTED to
-	// Steam and hold it there through the controller's post-off F1 tail -- otherwise the dying replies bounce
-	// the connection state (phantom reconnect / never-removed). Covers every power-off path (Steam 0x9F, the
-	// Steam+Y chord, the panel button, host suspend) since they all funnel through here.
-	puckNotePowerOff(slot);
+	// D drains only live slots. A dormant bond must neither receive a
+	// shutdown upon waking nor look disconnected to Steam when it joins.
+	for (uint8_t s = 0; s < NSLOT; ++s) {
+		if ((slot != 0xFF && slot != s) || !hapticLinkUp(s))
+			continue;
+		for (uint8_t i = 0; i < HAPTIC_SHUTDOWN_SHOTS; i++)
+			relayEnqueue(IBEX_CMD_TURN_OFF_CONTROLLER, OFF,
+				     sizeof OFF, false, s);
+		// Suppress phantom reconnects during the dying F1 tail.
+		puckNotePowerOff(s);
+	}
 }
 
 // millis of last translated host rumble (0x80), per-slot (4 XInput interfaces each have their own stream)
@@ -91,6 +94,9 @@ struct RelayMsg {
 // deep enough to hold a full Steam settings/LED transaction burst without loss
 #define RELAY_QLEN 32
 static RelayMsg g_rq[NSLOT][RELAY_QLEN];
+// All copies of a shutdown share a deadline per slot. A fresh request
+// renews the intent. The 300 ms limit follows the RF contact window.
+static uint32_t shutdownAt[NSLOT];
 static volatile uint8_t g_rqHead[NSLOT];
 static volatile uint8_t
 	g_rqTail[NSLOT]; // head=next write, tail=next read; empty when equal
@@ -133,6 +139,8 @@ bool relayEnqueue(uint8_t rid, const uint8_t *payload, uint8_t plen,
 	for (uint8_t s = s0; s < s1; s++) {
 		if (slot == 0xFF && !g_slot[s].used)
 			continue;
+		if (!isHaptic && rid == IBEX_CMD_TURN_OFF_CONTROLLER)
+			shutdownAt[s] = millis();
 		uint8_t h = g_rqHead[s], nx = rqNext(h);
 		if (nx == g_rqTail[s])
 			g_rqTail[s] = rqNext(g_rqTail[s]);
@@ -249,7 +257,8 @@ bool hapticLinkUp(int slot)
 	int s = (slot >= 0) ? slot : g_curSlot;
 	if (s < 0 || s >= NSLOT)
 		return false;
-	return g_slot[s].used && (millis() - g_connReplyMs[s]) < 300;
+	return g_slot[s].used && g_connReplyMs[s] &&
+	       (uint32_t)(millis() - g_connReplyMs[s]) < 300u;
 }
 bool haptic82Blocked(int slot)
 {
@@ -284,6 +293,10 @@ static void hapticCancelPendingOn(int slot)
 				break;
 			}
 			RelayMsg &m = g_rq[s][i];
+			// Steam features 0x80/0x82 use these same numbers for
+			// setting and querying mappings. Preserve their order.
+			if (!m.isHaptic)
+				continue;
 			if (m.rid == 0x82) {
 				bool on = false;
 				for (uint8_t j = 2; j < m.len; j++)
@@ -516,13 +529,21 @@ uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble,
 			break;
 		}
 		RelayMsg &m = g_rq[cur][g_rqTail[cur]];
+		// A controller may power off after the first shot. Expire
+		// leftover copies, including Steam's feature relay, before
+		// they can shut it off again in the next session.
+		if (!m.rid ||
+		    (!m.isHaptic && m.rid == IBEX_CMD_TURN_OFF_CONTROLLER &&
+		     (uint32_t)(millis() - shutdownAt[cur]) >= 300u)) {
+			g_rqTail[cur] = rqNext(g_rqTail[cur]);
+			continue;
+		}
 		// Leave setup, queries and non-E3 commands in order for normal relaying.
 		if (pollOnly &&
 		    (g_relayOp != 0xe3 || !m.isHaptic || m.expectReply ||
 		     m.rid != 0x80 || m.len != 9 || m.data[0] != 4))
 			break;
 		g_rqTail[cur] = rqNext(g_rqTail[cur]); // consume the slot
-		// rid 0 = entry voided by hapticCancelPendingOn -> skip
 		// Only adjacent amplitude updates may supersede each other.
 		// Never cross a configuration, shutdown or query boundary.
 		if (latestRumble && m.rid == 0x80 && m.isHaptic &&
@@ -534,11 +555,9 @@ uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble,
 			    next.data[0] == 4)
 				continue;
 		}
-		if (m.rid) {
-			msg = m; // copy out before the producer can reuse the slot
-			have = true;
-			break;
-		}
+		msg = m; // copy out before the producer can reuse the slot
+		have = true;
+		break;
 	}
 	__set_PRIMASK(pm);
 	if (have) {
@@ -566,7 +585,7 @@ uint8_t rfTakeRelay(uint8_t (&p)[RELAY_FRAME_SIZE], bool latestRumble,
 				p[4] = rl;
 				memcpy(p + 5, m.data, rl);
 				plen = (uint8_t)(5 + rl);
-				if (queryTrailer && plen + 3 <= sizeof p) {
+				if (queryTrailer && plen + 3u <= sizeof p) {
 					p[plen + 0] = 0x01;
 					p[plen + 1] = 0x03;
 					p[plen + 2] = 0x00;

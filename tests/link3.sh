@@ -13,7 +13,10 @@ touch "$work/config.h" "$work/radio.h"
 "${CXX:-c++}" "${flags[@]}" -O1 -I"$work" -IOpenPuck tests/pid_wrap.cpp -o "$work/pid"
 "${CXX:-c++}" "${flags[@]}" -IOpenPuck tests/link_stability.cpp OpenPuck/link_stats.cpp -o "$work/link"
 "$work/hw"
-"$work/hw" timing
+for mode in {0..12}; do
+    "$work/hw" timing "$mode" >"$work/log" || { cat "$work/log"; exit 1; }
+done
+echo "All 13 modes passed D dispatch, recovery, map setup, peers and manual A on the register model"
 "$work/link"
 "$work/pid" >/dev/null
 echo "Backup packet ID replay passed (24 simulated loss scenarios)"

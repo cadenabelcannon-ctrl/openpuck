@@ -246,7 +246,7 @@ static void rfCohortQualityWindow(uint8_t liveMask, uint32_t now)
 	g_channelRecoveryDecidedThisResidence = true;
 	const uint8_t target =
 		rfCohortSelectRecoveryChannel(liveMask, currentWorst, now);
-	if (strictSwitchPolling()) {
+	if (scheduledPolling()) {
 		transport::channels().offer(g_sessCh, target, now);
 		return;
 	}

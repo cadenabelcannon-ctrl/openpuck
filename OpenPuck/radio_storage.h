@@ -32,6 +32,22 @@ void cfgExtWrite(uint8_t key, uint8_t v)
 	if (p)
 		*p = v;
 }
+// One radio profile follows the receiver across USB modes. Older builds
+// wrote only the extension bytes. Keep using their explicit A or D choice
+// when the versioned tail is missing, incomplete or invalid.
+static inline void loadRadioSettings(const RadioSettings &saved, bool complete,
+				     const uint8_t *ext, int extBytes)
+{
+	if (complete && saved.schema == 1 && saved.length == sizeof settings &&
+	    saved.checksum ==
+		    radioCrc(&saved, offsetof(RadioSettings, checksum))) {
+		settings = saved;
+		return;
+	}
+	memset(&settings, 255, sizeof settings);
+	for (int i = 0; i <= CFG_EXT_RESCUE && i < extBytes; ++i)
+		cfgExtWrite(i, ext[i]);
+}
 // Adafruit LittleFS v1 can lose the rename target when an append
 // splits a 128-byte directory block. Use its file-level copy-on-write
 // instead. FILE_O_WRITE opens at EOF and close() hides sync errors.
@@ -166,7 +182,7 @@ static void bootSafetyTask(bool shutdown)
 	if (!storageWritable())
 		return;
 	auto &sched = transport::scheduler();
-	if (!sched.rescue || g_usbMode != MODE_SW_PRO ||
+	if (!sched.rescue || !modeValid(g_usbMode) ||
 	    pollMode(settings.engine) != POLL_ASYNC) {
 		if (armedForBoot) {
 			InternalFS.remove(marker);
@@ -202,7 +218,7 @@ void radioStartSafety()
 		     (faultDiagReason() == RR_WATCHDOG ||
 		      faultDiagReason() == RR_HARDFAULT ||
 		      faultDiagReason() == RR_LOCKUP);
-	if (sched.rescue && g_usbMode == MODE_SW_PRO &&
+	if (sched.rescue && modeValid(g_usbMode) &&
 	    pollMode(settings.engine) == POLL_ASYNC &&
 	    (crash || diskReason == 5 || diskReason == 6)) {
 		sched.reason = crash ? 7 : diskReason;
@@ -246,7 +262,7 @@ uint8_t crcPolicy()
 }
 bool setCrcPolicy(uint8_t mode)
 {
-	if (mode > 2 || g_usbMode != MODE_SW_PRO || sessionPending ||
+	if (mode > 2 || !modeValid(g_usbMode) || sessionPending ||
 	    anySlotLinkUp() || !inputIdleQuiet() || !storageWritable())
 		return false;
 	if (crcPolicy() == mode)
@@ -261,7 +277,7 @@ bool setCrcPolicy(uint8_t mode)
 
 bool setChannelLock(uint8_t ch)
 {
-	if (g_usbMode != MODE_SW_PRO || (ch && spectrum::index(ch) < 0) ||
+	if (!modeValid(g_usbMode) || (ch && spectrum::index(ch) < 0) ||
 	    sessionPending || anySlotLinkUp() || !inputIdleQuiet() ||
 	    !storageWritable())
 		return false;
@@ -291,12 +307,17 @@ uint8_t sessionSaveState()
 
 bool captureSession(uint8_t *out, uint8_t slot, uint8_t channel)
 {
-	if (slot >= NSLOT || g_usbMode != MODE_SW_PRO)
+	if (slot >= NSLOT || !modeValid(g_usbMode))
 		return false;
 	linkStatsSnapshot(out, slot, channel,
 			  !g_channelLock &&
 				  cfgExtRead(CFG_EXT_HITCH_MOVES) != 0);
 	linkStatsTrace(out + LS_SNAPSHOT_LEN, slot);
+	// v8 trace byte 7 was reserved and always zero on Switch-only builds.
+	// Tag the mode here so Steam (0) is distinct from a legacy run, even
+	// when the panel opens after a reboot into a different USB mode.
+	static_assert(MODE_MAX <= 15, "USB mode tag");
+	out[LS_SNAPSHOT_LEN + 7] = 0xa0 | g_usbMode;
 	link5Report(out + LS_V6_LEN);
 	transport::report(out + LS_V7_LEN, slot, g_channelLock, channel);
 	out[0] = 8;

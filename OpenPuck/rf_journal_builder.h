@@ -148,7 +148,7 @@ static bool rfChannelRetuneNoControllers(uint8_t channel, unsigned long now)
 	if (g_channelLock)
 		return false;
 	if ((rfChannelHistoryPoolIndex(channel) < 0 &&
-	     !(strictSwitchPolling() && adaptive::primary(channel))) ||
+	     !(scheduledPolling() && adaptive::primary(channel))) ||
 	    rfChannelLiveMask(now) || g_rfChHandoffState != RF_CH_IDLE ||
 	    g_rfChGroupActive)
 		return false;

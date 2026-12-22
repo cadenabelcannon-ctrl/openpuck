@@ -6,6 +6,7 @@
 #include "bonds.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <string.h>
@@ -27,7 +28,6 @@ static const uint8_t GYRO_HID_DESC[] = {
 };
 #define DS4_TOUCH_H 942
 #define DS4_STATUS_USB 0x1B // cable + level 11 (full)
-static unsigned long g_gyroLastMs[NSLOT] = { 0 };
 // NSLOT HID instances: 4 DS4 gamepads on the wire, one per bond slot. The host enumerates each as a
 // separate input device (hid-playstation, hid-sony, SDL, Steam Input).
 static Adafruit_USBD_HID g_hidGyro[NSLOT];
@@ -143,7 +143,7 @@ static ds4_setcb_t const DS4_SETCB[NSLOT] = { hidGyroSet0, hidGyroSet1,
 // usbSlot drives the per-HID counters; slot (bond) is the controller whose decoded input feeds the report.
 static void hidGyroBuild(uint8_t usbSlot, uint8_t slot, uint8_t out[63])
 {
-	uint32_t b = psButtonsFromSteam(g_in[slot].buttons);
+	uint32_t b = psButtonsFromSteam(streamButtons(slot));
 	psPadClickEdge(slot, (b & (TB_LPADC | TB_RPADC)) != 0);
 	// A pad mapped to a stick must NOT also report as a touchpad contact -- the host would read the same
 	// finger twice (stick deflection AND a cursor drag).
@@ -234,14 +234,12 @@ void HidGyroController::task()
 	for (uint8_t u = 0; u < g_usbMountCount; u++) {
 		if (!g_hidGyro[u].ready())
 			continue;
-		if (millis() - g_gyroLastMs[u] < USB_STREAM_MS)
-			continue;
 		int bond = g_usbToBond[u];
-		if (bond < 0)
+		if (bond < 0 || !streamDue(u))
 			continue;
-		g_gyroLastMs[u] = millis();
 		uint8_t p[63];
 		hidGyroBuild(u, (uint8_t)bond, p);
 		usbTxHid(&g_hidGyro[u], 0x01, p, sizeof p);
+		streamQueued(bond);
 	}
 }

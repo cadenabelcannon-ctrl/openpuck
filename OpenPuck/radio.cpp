@@ -23,12 +23,12 @@ void rfApplyStartupLastGoodChannel()
 	cfgExtWrite(CFG_SYNC, 1u);
 	// A running session must keep its original channel even while the
 	// panel stages another lock for the next boot.
-	g_channelLock = g_usbMode == MODE_SW_PRO ? configuredChannelLock() : 0;
+	g_channelLock = modeValid(g_usbMode) ? configuredChannelLock() : 0;
 	if (g_channelLock)
 		g_sessCh = g_channelLock;
 	else if (g_rfStartupLastGoodChannel)
 		g_sessCh = g_rfStartupLastGoodChannel;
-	if (!g_channelLock && g_usbMode == MODE_SW_PRO &&
+	if (!g_channelLock && modeValid(g_usbMode) &&
 	    pollMode(cfgExtRead(CFG_EXT_ENGINE)) == POLL_ASYNC &&
 	    (g_sessCh == 2 || g_sessCh == 80))
 		g_sessCh = 74;

@@ -137,9 +137,9 @@ uint8_t pollEngineStatus()
 	const PollMode selected = pollMode(cfgExtRead(CFG_EXT_ENGINE));
 	return selected == POLL_ASYNC ? asyncHealth.status() : 64u;
 }
-PollMode pollEngineSelect(bool eligible, bool switchPro)
+PollMode pollEngineSelect(bool eligible, bool supported)
 {
-	active = switchPro &&
+	active = supported &&
 				 pollMode(cfgExtRead(CFG_EXT_ENGINE)) ==
 					 POLL_ASYNC &&
 				 !transport::scheduler().tripped ?

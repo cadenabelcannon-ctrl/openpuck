@@ -2,6 +2,7 @@
 // Inject each peripheral event explicitly. No assumption about RF quality.
 #include "poll_engine.h"
 #include <cassert>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -342,7 +343,7 @@ static void addressTests()
 	puts("RX address, wide controls, truncated reply, rollover and PPI conflicts passed");
 }
 
-int main(int argc, char **)
+int main(int argc, char **argv)
 {
 	setbuf(stdout, nullptr);
 	timer.PRESCALER = 4;
@@ -464,7 +465,11 @@ int main(int argc, char **)
 	assert(!(pollEngineStatus() & 8));
 	clean();
 	addressTests();
-	testSwitchSession(argc > 1);
+	if (argc > 2) {
+		g_usbMode = atoi(argv[2]);
+		assert(modeValid(g_usbMode));
+	}
+	testModeSession(argc > 1);
 	testPeers();
 	testAuxiliary();
 	testPolicy6();

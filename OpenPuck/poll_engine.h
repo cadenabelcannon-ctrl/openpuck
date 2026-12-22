@@ -2,9 +2,9 @@
 #include "poll_plan.h"
 #include "poll_cycle.h"
 
-// D searches all stored Switch Pro slots.
+// D shares the same radio across every USB personality.
 // Link6 holds the radio across loop iterations until pollAsyncRead completes.
-PollMode pollEngineSelect(bool eligible, bool switchPro);
+PollMode pollEngineSelect(bool eligible, bool supported);
 bool pollEngineDue(uint32_t elapsedUs);
 bool pollEngineRoom(uint32_t budgetUs);
 bool pollEngineFinish(uint8_t slot, bool replied);

@@ -653,6 +653,8 @@ static void handleArchive(const uint8_t *buf)
 		out[29] = configuredChannelLock();
 		out[30] = 1;
 		out[31] = crcPolicy();
+		out[32] =
+			1; // Shared radio controls and mode-tagged session summaries.
 	} else if (buf[0] == 0x2f && id == 13 && buf[3] == 1) {
 		out[0] = setCrcPolicy(part);
 	} else if (buf[0] == 0x2f && id == 12 && buf[3] == 1) {
@@ -1142,7 +1144,12 @@ void webusbPoll()
 			else if (op == 0x0F) {
 				g_stabTest = (buf[1] != 0);
 				g_e7b = 0; // byte2=0 => host-awake
-				g_e7announce = g_stabTest;
+				// D performs its own version exchange. Legacy E7 would
+				// pause its scheduler and prevent the very test being run.
+				g_e7announce =
+					g_stabTest &&
+					pollMode(cfgExtRead(CFG_EXT_ENGINE)) ==
+						POLL_CONTROL;
 			}
 			// 0x10: stream the saved flight-recorder trail (0xA8 frames). buf[1]=1 restarts (header + rewind),
 			// buf[1]=0 continues the drain. Drained straight from loop context like the 0x06 capture drain --
@@ -1599,6 +1606,10 @@ void webusbPoll()
 					if (v == POLL_CONTROL ||
 					    v == POLL_ASYNC) {
 						cfgExtWrite(CFG_EXT_ENGINE, v);
+						if (g_stabTest)
+							g_e7announce =
+								v ==
+								POLL_CONTROL;
 						link5SettingsChanged();
 						pollEngineReset();
 					}

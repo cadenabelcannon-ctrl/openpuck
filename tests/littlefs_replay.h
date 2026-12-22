@@ -84,12 +84,18 @@ static void exercise(bool old)
 		}
 	}
 	for (unsigned i = 0; i < 80; i++) {
+		g_usbMode = i % (MODE_MAX + 1);
 		queueSwitchSummary(0, 18 + i);
 		now += 2200;
 		bootSafetyTask(sessionPending);
 		saveSwitchSummary();
 		assert(saveState == SaveState::Verified &&
 		       g_lastSession[2] == 18 + i);
+		assert(g_lastSession[LS_SNAPSHOT_LEN + 7] ==
+		       (0xa0 | g_usbMode));
+		if (i)
+			assert(archive.data[0][LS_SNAPSHOT_LEN + 7] ==
+			       (0xa0 | ((i - 1) % (MODE_MAX + 1))));
 		remount();
 		assert(sessionVolume::state == sessionVolume::Healthy);
 		verify(sessionFile, g_lastSession, LS_RECORD_LEN);

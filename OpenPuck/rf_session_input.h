@@ -1,7 +1,8 @@
 #pragma once
 
 static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
-			     bool crcok, uint8_t limit = replyFrame::maximum);
+			     bool crcok, const uint32_t *receivedUs,
+			     uint8_t limit = replyFrame::maximum);
 
 // TX one connected packet [LEN][S1][payload] on channel ch, then RX the reply into rfrx; decodes 0xF1.
 // rxWinUs overrides the reply-wait window (0 = use g_rxWin). Pass a tiny value for NO-ACK relays that expect
@@ -44,7 +45,8 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 	const bool got = NRF_RADIO->EVENTS_END;
 	NRF_RADIO->EVENTS_END = 0;
 	const uint8_t rxlen = rfDecodeReply(slot, ch, plen ? payload[0] : 0,
-					    got, NRF_RADIO->CRCSTATUS & 1, 96);
+					    got, NRF_RADIO->CRCSTATUS & 1,
+					    nullptr, 96);
 	NRF_RADIO->TASKS_DISABLE = 1;
 	RWAIT_DISABLED();
 	NRF_RADIO->EVENTS_DISABLED = 0;
@@ -54,7 +56,8 @@ uint8_t rfConnTx(uint8_t ch, uint8_t s1, const uint8_t *payload, uint8_t plen,
 }
 
 static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
-			     bool crcok, uint8_t limit)
+			     bool crcok, const uint32_t *receivedUs,
+			     uint8_t limit)
 {
 	uint8_t rxlen = 0;
 	if (got) {
@@ -225,6 +228,18 @@ static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
 								rep[0];
 							g_lastSeq[g_curSlot] =
 								rep[1];
+						}
+						// An old repeated report may share RF contact
+						// with valid status updates. Skip only this TLV
+						// once its controls have expired.
+						if (!fresh &&
+						    scheduledPolling() &&
+						    !PollCycle::inputCurrent(
+							    millis(),
+							    g_rfHopInputLastReportMs
+								    [g_curSlot])) {
+							idx += tlen + 2;
+							continue;
 						}
 						uint32_t bb = btnsOf(rep);
 						// USB remote wakeup on Steam button short press (down + up within 1 s). A long press likely means
@@ -469,6 +484,16 @@ static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
 									  TB_DUP) >>
 									 8);
 						}
+						if (fresh) {
+							rfChannelNoteDecodedInput(
+								g_curSlot, bb);
+							// A reply can carry multiple controls. Keep each edge with
+							// the packet timestamp, including at a clock rollover.
+							if (receivedUs)
+								streamCapture(
+									g_curSlot,
+									*receivedUs);
+						}
 						// Hand the report to the active controller. STREAM modes ignore it (they emit from task() reading
 						// g_in); PUSH modes (Xbox, puck/lizard) build + send their host report here.
 						if (g_active)
@@ -477,9 +502,6 @@ static uint8_t rfDecodeReply(int slot, uint8_t ch, uint8_t type, bool got,
 								fresh, tlen);
 						lastRep = rep;
 						lastTlen = tlen;
-						if (fresh)
-							rfChannelNoteDecodedInput(
-								g_curSlot, bb);
 					} else if (ttype == 6 &&
 						   (size_t)(idx + 2) + tlen <=
 							   sizeof(rfrx) &&

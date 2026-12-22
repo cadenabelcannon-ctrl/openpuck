@@ -6,6 +6,7 @@
 #include "bonds.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <string.h>
@@ -39,7 +40,6 @@ static const uint8_t PS5_HID_DESC[] = {
 };
 #define PS5_TOUCH_H 1080
 #define PS5_STATUS_USB 0x1A // charging + level 10 (~100%)
-static unsigned long g_ps5LastMs[NSLOT] = { 0 };
 // NSLOT DualSense HID instances, one per bond slot. The host enumerates each as a separate DualSense
 // (hid-playstation on Linux/SteamOS, SDL on Windows).
 static Adafruit_USBD_HID g_ps5[NSLOT];
@@ -172,7 +172,7 @@ static ps5_setcb_t const PS5_SETCB[NSLOT] = { ps5Set0, ps5Set1, ps5Set2,
 // usbSlot drives the per-HID sequence counter; bond is the controller whose decoded input feeds the report.
 static void ps5Build(uint8_t usbSlot, uint8_t slot, uint8_t out[63])
 {
-	uint32_t b = psButtonsFromSteam(g_in[slot].buttons);
+	uint32_t b = psButtonsFromSteam(streamButtons(slot));
 	psPadClickEdge(slot, (b & (TB_LPADC | TB_RPADC)) != 0);
 	// A pad mapped to a stick must NOT also report as a touchpad contact -- the host would read the same
 	// finger twice (stick deflection AND a cursor drag).
@@ -272,14 +272,12 @@ void Ps5Controller::task()
 	for (uint8_t u = 0; u < g_usbMountCount; u++) {
 		if (!g_ps5[u].ready())
 			continue;
-		if (millis() - g_ps5LastMs[u] < USB_STREAM_MS)
-			continue;
 		int bond = g_usbToBond[u];
-		if (bond < 0)
+		if (bond < 0 || !streamDue(u))
 			continue;
-		g_ps5LastMs[u] = millis();
 		uint8_t p[63];
 		ps5Build(u, (uint8_t)bond, p);
 		usbTxHid(&g_ps5[u], 0x01, p, sizeof p);
+		streamQueued(bond);
 	}
 }

@@ -436,17 +436,17 @@ static void rfXboxGamepad(uint8_t slot, uint32_t generation, const uint8_t *r)
 	}
 	int16_t lx = (int16_t)s16off(r, 8), ly = (int16_t)s16off(r, 10),
 		rx = (int16_t)s16off(r, 12), ry = (int16_t)s16off(r, 14);
-	padStickBlend(b, (int16_t)s16off(r, 16), (int16_t)s16off(r, 18),
-		      (int16_t)s16off(r, 22), (int16_t)s16off(r, 24), &lx, &ly,
-		      &rx, &ry);
+	// Report 0x47 inserts a two-byte timestamp just before the pads.
+	const int pad = r[0] == OPK_TRITON_REPORT_STATE_TIMESTAMP ? 18 : 16;
+	padStickBlend(b, (int16_t)s16off(r, pad), (int16_t)s16off(r, pad + 2),
+		      (int16_t)s16off(r, pad + 6), (int16_t)s16off(r, pad + 8),
+		      &lx, &ly, &rx, &ry);
 	xinputSend(slot, generation, btn, lt, rt, lx, ly, rx, ry);
 }
 
 static bool xiBondAlive(int slot, unsigned long now)
 {
-	return slot >= 0 && slot < NSLOT && g_slot[slot].used &&
-	       g_connReplyMs[slot] &&
-	       now - g_connReplyMs[slot] <= XINPUT_CONN_MS;
+	return hasRecentControls(slot, now, XINPUT_CONN_MS + 1u);
 }
 
 static void xiDisconnect(unsigned long now)
@@ -499,7 +499,8 @@ void XboxController::onReport45(int slot, const uint8_t *rep, bool fresh,
 				uint8_t bodyTlen)
 {
 	if (slot < 0 || slot >= NSLOT || !rep || bodyTlen < 26 ||
-	    (rep[0] != 0x45 && rep[0] != 0x42))
+	    (rep[0] != 0x45 && rep[0] != 0x42 &&
+	     !(rep[0] == OPK_TRITON_REPORT_STATE_TIMESTAMP && bodyTlen == 46)))
 		return;
 	unsigned long now = millis();
 	xiDisconnect(now);

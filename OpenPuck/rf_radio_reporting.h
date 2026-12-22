@@ -21,7 +21,7 @@ static void observeCohort(int slot, bool fresh, bool loss, uint32_t now)
 		return;
 	g_channelPolicyFeeding = g_rfChHandoffState == RF_CH_IDLE &&
 				 !g_rfChGroupActive;
-	if (g_channelPolicyFeeding && strictSwitchPolling() &&
+	if (g_channelPolicyFeeding && scheduledPolling() &&
 	    !rfJournalBuilderActive())
 		policy.observe(slot, g_sessCh, now, fresh, loss);
 }

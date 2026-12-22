@@ -4,6 +4,7 @@
 #include "config.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <string.h>
@@ -109,7 +110,6 @@ static const uint8_t DI_HID_DESC[] = {
 #define DI_REPLEN 15
 
 static Adafruit_USBD_HID g_di[NSLOT];
-static unsigned long g_diLastMs[NSLOT] = { 0 };
 
 // Latched trackpad axes. A pad only reports a position while it is touched, so a raw pass-through would snap
 // the axis to centre the moment the finger lifts -- useless for the throttle/trim bindings sim users want. The
@@ -186,7 +186,7 @@ static uint32_t diButtons(uint32_t b)
 	return o;
 }
 
-static void diBuildStick(uint8_t bond, uint8_t out[DI_REPLEN])
+static void diBuildStick(uint8_t bond, uint32_t buttons, uint8_t out[DI_REPLEN])
 {
 	const PuckInput &in = g_in[bond];
 	memset(out, 0, DI_REPLEN);
@@ -196,29 +196,30 @@ static void diBuildStick(uint8_t bond, uint8_t out[DI_REPLEN])
 	le16(out + 6, diInv(in.ry));
 	out[8] = in.lt;
 	out[9] = in.rt;
-	out[10] = psHatNibble(in.buttons);
-	uint32_t btn = diButtons(in.buttons);
+	out[10] = psHatNibble(buttons);
+	uint32_t btn = diButtons(buttons);
 	out[11] = (uint8_t)(btn & 0xFF);
 	out[12] = (uint8_t)((btn >> 8) & 0xFF);
 	out[13] = (uint8_t)((btn >> 16) & 0xFF);
 	out[14] = (uint8_t)((btn >> 24) & 0xFF);
 }
 
-static void diBuildMotion(uint8_t bond, uint8_t out[DI_REPLEN])
+static void diBuildMotion(uint8_t bond, uint32_t buttons,
+			  uint8_t out[DI_REPLEN])
 {
 	const PuckInput &in = g_in[bond];
 	PadAxis &p = g_padAxis[bond];
-	if (in.buttons & TB_LPADC) {
+	if (buttons & TB_LPADC) {
 		p.lx = 0;
 		p.ly = 0;
-	} else if (in.buttons & TB_LPADT) {
+	} else if (buttons & TB_LPADT) {
 		p.lx = in.lpx;
 		p.ly = in.lpy;
 	}
-	if (in.buttons & TB_RPADC) {
+	if (buttons & TB_RPADC) {
 		p.rx = 0;
 		p.ry = 0;
-	} else if (in.buttons & TB_RPADT) {
+	} else if (buttons & TB_RPADT) {
 		p.rx = in.rpx;
 		p.ry = in.rpy;
 	}
@@ -230,10 +231,10 @@ static void diBuildMotion(uint8_t bond, uint8_t out[DI_REPLEN])
 	le16(out + 8, in.gx);
 	le16(out + 10, in.gy);
 	le16(out + 12, in.gz);
-	out[14] = (uint8_t)(((in.buttons & TB_LPADC) ? 0x01 : 0) |
-			    ((in.buttons & TB_RPADC) ? 0x02 : 0) |
-			    ((in.buttons & TB_LPADT) ? 0x04 : 0) |
-			    ((in.buttons & TB_RPADT) ? 0x08 : 0));
+	out[14] = (uint8_t)(((buttons & TB_LPADC) ? 0x01 : 0) |
+			    ((buttons & TB_RPADC) ? 0x02 : 0) |
+			    ((buttons & TB_LPADT) ? 0x04 : 0) |
+			    ((buttons & TB_RPADT) ? 0x08 : 0));
 }
 
 // Dynamic-mount mode: begin() is unused (setup() calls beginPool()+usbReenumerate instead).
@@ -274,16 +275,15 @@ void DInputController::task()
 	for (uint8_t u = 0; u < g_usbMountCount; u++) {
 		if (!g_di[u].ready())
 			continue;
-		if (millis() - g_diLastMs[u] < USB_STREAM_MS)
-			continue;
 		int bond = g_usbToBond[u];
-		if (bond < 0)
+		if (bond < 0 || !streamDue(u))
 			continue;
-		g_diLastMs[u] = millis();
 		uint8_t p[DI_REPLEN];
-		diBuildStick((uint8_t)bond, p);
+		const uint32_t buttons = streamButtons(bond);
+		diBuildStick((uint8_t)bond, buttons, p);
 		usbTxHid(&g_di[u], DI_RID_STICK, p, sizeof p);
-		diBuildMotion((uint8_t)bond, p);
+		diBuildMotion((uint8_t)bond, buttons, p);
 		usbTxHid(&g_di[u], DI_RID_MOTION, p, sizeof p);
+		streamQueued(bond);
 	}
 }

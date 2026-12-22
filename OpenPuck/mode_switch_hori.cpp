@@ -5,6 +5,7 @@
 #include "bonds.h"
 #include "usb_mount.h"
 #include "usb_tx.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 
@@ -31,7 +32,6 @@ static const uint8_t SWITCH_HID_DESC[] = {
 };
 // NSLOT HORIPAD HID instances -- one per bond slot. The Switch console binds each as a separate gamepad.
 static Adafruit_USBD_HID g_switch[NSLOT];
-static unsigned long g_swLastMs[NSLOT] = { 0 };
 
 // back-paddle / QAM code (g_back[], g_qamMap) -> Switch button bit. 0=none 1=A 2=B 3=X 4=Y 5=LB 6=RB 7=L3 8=R3 9=Back(Minus) 10=Start(Plus) 11=Guide(Home) 18=Capture
 static uint16_t codeToSwitch(uint8_t c, uint16_t fA, uint16_t fB, uint16_t fX,
@@ -87,7 +87,7 @@ static inline void backCodeToHatDirs(uint8_t c, bool &u, bool &d, bool &l,
 // Per-slot: each controller's decoded input is in g_in[slot].
 static void switchBuildHoripad(uint8_t slot, uint8_t out[8])
 {
-	uint32_t b = g_in[slot].buttons;
+	uint32_t b = streamButtons(slot);
 	uint16_t btn = 0;
 	// QAM (3 dots) remap: the configured code is applied to the Switch output just like a back paddle below
 	// (so Capture(18) and every Switch target work). 0 = unmapped -> QAM does nothing on Switch.
@@ -219,15 +219,13 @@ void SwitchHoriController::task()
 	for (uint8_t u = 0; u < g_usbMountCount; u++) {
 		if (!g_switch[u].ready())
 			continue;
-		if (millis() - g_swLastMs[u] < USB_STREAM_MS)
-			continue;
 		int bond = g_usbToBond[u];
-		if (bond < 0)
+		if (bond < 0 || !streamDue(u))
 			continue;
-		g_swLastMs[u] = millis();
 		uint8_t p[8];
 		switchBuildHoripad((uint8_t)bond, p);
 		usbTxHid(&g_switch[u], 0, p,
 			 sizeof p); // report-id-less descriptor
+		streamQueued(bond);
 	}
 }

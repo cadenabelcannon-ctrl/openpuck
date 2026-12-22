@@ -23,10 +23,8 @@ static void finishAuxiliary(const ExchangeResult &r)
 					 (rfrx[2] == 0xf1 || rfrx[2] == 0xf3)));
 		if (ack && rfrx[0]) {
 			auto k = exchange.slot;
-			auto seq = g_rfHopInputReportSeq[k];
-			rfDecodeReply(k, exchange.channel, 0xe4, true, true);
-			if (seq != g_rfHopInputReportSeq[k])
-				switchProCapture(k, r.receivedUs);
+			rfDecodeReply(k, exchange.channel, 0xe4, true, true,
+				      &r.receivedUs);
 		}
 		scoredProgress(millis(), ack);
 	} else if (stage == ExchangeStage::Survey) {

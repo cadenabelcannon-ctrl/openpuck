@@ -31,6 +31,13 @@ uint8_t g_usbMode = MODE_XBOX;
 uint8_t g_abSwap, g_back[4], g_qamMap, g_rumble = 1;
 Slot g_slot[NSLOT];
 unsigned long g_connReplyMs[NSLOT];
+static bool noRecentInput[NSLOT];
+bool hasRecentControls(int slot, uint32_t t, uint32_t window)
+{
+	return slot >= 0 && slot < NSLOT && g_slot[slot].used &&
+	       g_connReplyMs[slot] && t - uint32_t(g_connReplyMs[slot]) < window &&
+	       !noRecentInput[slot];
+}
 static unsigned long now = 1000;
 static uint32_t interruptMask;
 static bool mounted = true;
@@ -421,13 +428,25 @@ static void rfTests()
 	g_xboxCtl.onReport45(0, nullptr, true, 26);
 	for (int slot : { -1, NSLOT, 255 })
 		g_xboxCtl.onReport45(slot, report.data(), true, 26);
-	for (uint8_t id : { 0, 0x43, 0x44, 0x47, 0xFF }) {
+	for (uint8_t id : { 0, 0x43, 0x44, 0xFF }) {
 		auto bad = rfReport(id);
 		g_xboxCtl.onReport45(0, bad.data(), true, 26);
+	}
+	// The RF decoder accepts timestamped reports only at exactly 46 bytes.
+	for (unsigned length : { 1u, 26u, 28u, 30u, 45u, 47u }) {
+		Bytes bad(length);
+		bad[0] = OPK_TRITON_REPORT_STATE_TIMESTAMP;
+		g_xboxCtl.onReport45(0, bad.data(), true, length);
 	}
 	g_xboxCtl.onReport45(0, report.data(), false, 26);
 	drain();
 	CHECK(reports.size() == 1);
+	// Contact without current controls cannot seize the destination.
+	noRecentInput[0] = true;
+	g_xboxCtl.onReport45(0, report.data(), true, 26);
+	drain();
+	CHECK(reports.size() == 1);
+	noRecentInput[0] = false;
 	g_connReplyMs[0] = now - 300;
 	g_xboxCtl.onReport45(0, report.data(), true, 26);
 	drain();
@@ -468,15 +487,23 @@ static void rfTests()
 	CHECK(rumbles.back().low == 0 && rumbles.back().high == 0);
 	completeInput();
 	g_connReplyMs[1] = now;
-	g_xboxCtl.onReport45(1, report.data(), false, 26);
+	// Reconnect using 0x47 alone. The inserted timestamp must not
+	// become a pad axis or shift any stick, trigger or button.
+	auto timed = rfReport(OPK_TRITON_REPORT_STATE_TIMESTAMP);
+	timed.insert(timed.begin() + 18, { 0xAB, 0xCD });
+	timed.resize(46);
+	padCoordinates = {};
+	g_xboxCtl.onReport45(1, timed.data(), false, timed.size());
 	drain();
 	CHECK(reports.size() == 5);
-	g_xboxCtl.onReport45(1, report.data(), true, 26);
+	g_xboxCtl.onReport45(1, timed.data(), true, timed.size());
 	drain();
 	CHECK(reports.size() == 6 && reports.back() == expected);
+	CHECK((padCoordinates ==
+	       std::array<int16_t, 4>{ 101, -102, 103, -104 }));
 	completeInput();
 	CHECK(additions == 1 && registrations == 1 && opened.size() == 2);
-	puts("PASS actual mode: bodyTlen 0..25, exact 26-byte body, RF selection, "
+	puts("PASS actual mode: legacy and timestamped RF input, pad offsets, "
 	     "synthetic neutral, disconnect and replacement without enumeration");
 }
 

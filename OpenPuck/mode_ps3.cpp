@@ -5,6 +5,7 @@
 #include "haptics.h"
 #include "bonds.h"
 #include "usb_tx.h"
+#include "stream_output.h"
 #include <Adafruit_TinyUSB.h>
 #include <Arduino.h>
 #include <string.h>
@@ -98,17 +99,15 @@ static const uint8_t report_f7[64] = {
 
 // One HID slot -- a PS3 expects exactly one Sixaxis per USB port.
 static Adafruit_USBD_HID g_ds3;
-static unsigned long g_ds3LastMs = 0;
 // A slot counts as the live controller while it has replied within this window (matches usb_mount's CONN_UP_MS).
 #define DS3_CONN_MS 1200u
-// First bonded slot with a recent RF reply (the controller we present), or -1 if none is connected. Used for
+// First bonded slot with recent controls (the controller we present), or -1 if none is connected. Used for
 // both input streaming and rumble routing (this mode is static, so the dynamic g_usbToBond map isn't built).
 static int ds3ActiveSlot()
 {
 	unsigned long now = millis();
 	for (int s = 0; s < NSLOT; s++)
-		if (g_slot[s].used && g_connReplyMs[s] &&
-		    (now - g_connReplyMs[s]) < DS3_CONN_MS)
+		if (hasRecentControls(s, now, DS3_CONN_MS))
 			return s;
 	return -1;
 }
@@ -249,7 +248,7 @@ static void ds3Imu(uint8_t *out, int16_t v)
 // Offsets are the genuine report's rd[] minus one (rd[0] is the prepended id).
 static void ds3Build(uint8_t slot, uint8_t out[48])
 {
-	uint32_t b = psButtonsFromSteam(g_in[slot].buttons);
+	uint32_t b = psButtonsFromSteam(streamButtons(slot));
 	bool l2 = (g_in[slot].lt > SW_TRIG_ON) || (b & TB_L2);
 	bool r2 = (g_in[slot].rt > SW_TRIG_ON) || (b & TB_R2);
 	memset(out, 0, 48);
@@ -362,9 +361,8 @@ void Ps3Controller::task()
 {
 	if (!g_ds3.ready())
 		return;
-	if (millis() - g_ds3LastMs < USB_STREAM_MS)
+	if (!streamDue(0))
 		return;
-	g_ds3LastMs = millis();
 	uint8_t p[48];
 	int slot = ds3ActiveSlot();
 	if (slot >= 0)
@@ -372,4 +370,6 @@ void Ps3Controller::task()
 	else
 		ds3Neutral(p);
 	usbTxHid(&g_ds3, 0x01, p, sizeof p);
+	if (slot >= 0)
+		streamQueued(slot);
 }
